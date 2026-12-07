@@ -1,0 +1,19 @@
+# Build outputs, VM images, and local caches
+dist/
+build-reports/
+wrt/
+*.img
+*.img.gz
+*.qcow2
+*.vmdk
+*.bin
+*.itb
+*.ipk
+*.apk
+*.log
+*.bak
+Config/PRIVATE.txt
+Scripts/PRIVATE.sh
+.DS_Store
+__pycache__/
+*.pyc

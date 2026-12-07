@@ -1,0 +1,107 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# rpcd ubus backend for luci-app-campusauth
+
+json_escape() {
+	sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/\\t/g' -e ':a;N;$!ba;s/\n/\\n/g' -e 's/\r//g'
+}
+
+resolve_allowed_file() {
+	case "$1" in
+		dogcom)   echo "/etc/campusauth/dogcom.conf" ;;
+		weblogin) echo "/etc/campusauth/weblogin-custom.sh" ;;
+		*)        echo "" ;;
+	esac
+}
+
+case "$1" in
+	list)
+		echo '{"status":{},"log":{"name":"weblogin"},"reload":{},"apply_netkeeper":{},"test_weblogin":{},"test_weblogin2":{},"test_esurfing":{},"portalrelay":{"action":"start"},"apply_schedules":{},"auto_ifdown":{},"auto_ifup":{},"read_file":{"target":"dogcom"},"write_file":{"target":"dogcom","content":""}}'
+		;;
+	call)
+		case "$2" in
+			status)
+				/usr/bin/campusauth-ctl status
+				;;
+			log)
+				read -r input
+				name="$(printf '%s' "$input" | jsonfilter -e '@.name' 2>/dev/null || echo weblogin)"
+				txt="$(/usr/bin/campusauth-ctl log "$name" | json_escape)"
+				printf '{"name":"%s","log":"%s"}\n' "$name" "$txt"
+				;;
+			reload)
+				/etc/init.d/campusauth reload >/dev/null 2>&1
+				echo '{"ok":true}'
+				;;
+			apply_netkeeper)
+				/usr/bin/campusauth-ctl apply-netkeeper
+				;;
+			test_weblogin)
+				if /usr/bin/campusauth-ctl test-weblogin >/dev/null 2>&1; then
+					echo '{"ok":true}'
+				else
+					echo '{"ok":false}'
+				fi
+				;;
+			test_weblogin2)
+				if /usr/bin/campusauth-ctl test-weblogin2 >/dev/null 2>&1; then
+					echo '{"ok":true}'
+				else
+					echo '{"ok":false}'
+				fi
+				;;
+			test_esurfing)
+				if /usr/bin/campusauth-ctl test-esurfing >/dev/null 2>&1; then
+					echo '{"ok":true}'
+				else
+					echo '{"ok":false}'
+				fi
+				;;
+			portalrelay)
+				read -r input
+				act="$(printf '%s' "$input" | jsonfilter -e '@.action' 2>/dev/null || echo stop)"
+				if [ "$act" = "start" ]; then
+					/usr/bin/campusauth-ctl portalrelay-start >/dev/null 2>&1
+				else
+					/usr/bin/campusauth-ctl portalrelay-stop >/dev/null 2>&1
+				fi
+				echo '{"ok":true}'
+				;;
+			apply_schedules)
+				/usr/bin/campusauth-ctl apply-schedules
+				;;
+			auto_ifdown)
+				/usr/bin/campusauth-ctl auto-ifdown >/dev/null 2>&1 &
+				echo '{"ok":true}'
+				;;
+			auto_ifup)
+				/usr/bin/campusauth-ctl auto-ifup >/dev/null 2>&1 &
+				echo '{"ok":true}'
+				;;
+			read_file)
+				read -r input
+				tgt="$(printf '%s' "$input" | jsonfilter -e '@.target' 2>/dev/null || echo dogcom)"
+				path="$(resolve_allowed_file "$tgt")"
+				if [ -n "$path" ] && [ -f "$path" ]; then
+					txt="$(cat "$path" | json_escape)"
+					printf '{"ok":true,"path":"%s","content":"%s"}\n' "$path" "$txt"
+				else
+					echo '{"ok":false,"content":""}'
+				fi
+				;;
+			write_file)
+				read -r input
+				tgt="$(printf '%s' "$input" | jsonfilter -e '@.target' 2>/dev/null || echo '')"
+				path="$(resolve_allowed_file "$tgt")"
+				if [ -n "$path" ]; then
+					mkdir -p "$(dirname "$path")"
+					printf '%s' "$input" | jsonfilter -e '@.content' > "$path" 2>/dev/null
+					[ "$tgt" = "weblogin" ] && chmod +x "$path"
+					echo '{"ok":true}'
+				else
+					echo '{"ok":false}'
+				fi
+				;;
+		esac
+		;;
+esac

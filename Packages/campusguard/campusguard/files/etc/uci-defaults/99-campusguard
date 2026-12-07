@@ -1,0 +1,58 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# First-boot security hardening and CampusGuard defaults
+
+# 1. Create dedicated unprivileged GIDs for dual-terminal policy routing
+grep -q '^cg_pc:' /etc/group || echo 'cg_pc:x:65501:' >> /etc/group
+grep -q '^cg_mb:' /etc/group || echo 'cg_mb:x:65502:' >> /etc/group
+
+# 2. Persist a stable Windows-like hostname once and pre-apply WAN DHCP fingerprint
+#    so even the very first DHCPDISCOVER on first boot uses MSFT 5.0 (zero udhcp leak).
+pc_host="$(uci -q get campusguard.main.pc_hostname)"
+if [ -z "$pc_host" ]; then
+	rand_id="$(tr -dc 'A-Z0-9' </dev/urandom | head -c 8)"
+	[ -n "$rand_id" ] || rand_id="A1B2C3D4"
+	pc_host="LAPTOP-${rand_id}"
+	uci set campusguard.main.pc_hostname="$pc_host"
+	uci commit campusguard
+fi
+
+if [ "$(uci -q get network.wan.proto)" = "dhcp" ]; then
+	uci set network.wan.hostname="$pc_host"
+	uci set network.wan.vendorid='MSFT 5.0'
+	uci set network.wan.sendclientid='hardware'
+	uci set network.wan.defaultreqopts='0'
+	uci set network.wan.classlessroute='0'
+	uci set network.wan.reqopts='1 3 6 15 31 33 43 44 46 47 119 121 249 252'
+	uci set network.wan.metric='10'
+	uci commit network
+fi
+
+# 3. Hardened firewall baseline (fixes legacy third-party wan->lan & syn_flood pitfalls)
+uci set firewall.@defaults[0].syn_flood='1'
+uci set firewall.@defaults[0].input='REJECT'
+uci set firewall.@defaults[0].output='ACCEPT'
+uci set firewall.@defaults[0].forward='REJECT'
+uci set firewall.@defaults[0].flow_offloading='0'
+uci set firewall.@defaults[0].flow_offloading_hw='0'
+uci commit firewall
+
+# 4. Ensure dnsmasq loads dynamic runtime rules from /tmp/dnsmasq.d (zero flash wear)
+mkdir -p /tmp/dnsmasq.d
+if [ -z "$(uci -q get dhcp.@dnsmasq[0].confdir)" ]; then
+	uci set dhcp.@dnsmasq[0].confdir='/tmp/dnsmasq.d'
+	uci commit dhcp
+fi
+
+# 5. Disable standalone uarf init script when CampusGuard orchestrates it
+if [ -x /etc/init.d/uarf ]; then
+	/etc/init.d/uarf disable 2>/dev/null || true
+	uci -q set uarf.main.enabled='0' && uci -q commit uarf || true
+fi
+
+# 6. Enable CampusGuard service on boot
+if [ -x /etc/init.d/campusguard ]; then
+	/etc/init.d/campusguard enable 2>/dev/null || true
+fi
+
+exit 0

@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Scheduled / Manual Campus Network Reconnect & Re-Auth (auto_ifup equivalent)
+
+mkdir -p /tmp/campusauth
+LOG="/tmp/campusauth/watchdog.log"
+
+log_msg() {
+	printf '%s [auto-ifup] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG"
+}
+
+log_msg "Bringing up WAN interfaces and restarting campusauth"
+for iface in wan wan_mb wan2 wwan; do
+	if uci -q get "network.${iface}" >/dev/null 2>&1; then
+		ifup "$iface" >/dev/null 2>&1 || true
+	fi
+done
+
+sleep 2
+/etc/init.d/campusauth restart >/dev/null 2>&1 || true
+log_msg "Completed scheduled/manual WAN reconnect"
+exit 0

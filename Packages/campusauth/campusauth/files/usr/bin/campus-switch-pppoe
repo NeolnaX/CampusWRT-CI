@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Yunnan Campus Helper: Switch WAN interface to PPPoE (or NetKeeper) with credentials
+
+. /lib/functions/network.sh
+
+IFACE="${1:-wan}"
+USER="${2:-}"
+PASS="${3:-}"
+PROTO="${4:-pppoe}"
+TIMEOUT="${5:-25}"
+
+mkdir -p /tmp/campusauth
+LOG="/tmp/campusauth/esurfing.log"
+
+log_msg() {
+	printf '%s [switch-pppoe] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG"
+}
+
+[ -n "$USER" ] || { log_msg "ERROR: username required"; exit 1; }
+
+uci set "network.${IFACE}.proto=${PROTO}"
+uci set "network.${IFACE}.username=${USER}"
+uci set "network.${IFACE}.password=${PASS}"
+uci commit network
+ifup "$IFACE" >/dev/null 2>&1 || true
+
+i=0
+while [ "$i" -lt "$TIMEOUT" ]; do
+	network_flush_cache
+	wanip=""
+	network_get_ipaddr wanip "$IFACE"
+	if [ -n "$wanip" ]; then
+		printf '%s\n' "$wanip" > /tmp/campusauth/wanip
+		log_msg "Interface ${IFACE} switched to ${PROTO} and obtained IP ${wanip}"
+		exit 0
+	fi
+	sleep 1
+	i=$((i + 1))
+done
+
+log_msg "WARN: Timed out waiting for ${PROTO} IP on ${IFACE} (${TIMEOUT}s)"
+exit 1

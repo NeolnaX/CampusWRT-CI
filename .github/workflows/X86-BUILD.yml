@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+
+name: X86-BUILD
+
+on:
+  schedule:
+    - cron: '0 21 * * 0'
+  workflow_dispatch:
+    inputs:
+      PACKAGE:
+        description: 'Extra Kconfig lines (separated by \n)'
+        required: false
+        type: string
+      TEST:
+        description: 'Generate .config only (dry run)'
+        default: false
+        required: false
+        type: boolean
+
+permissions: write-all
+
+jobs:
+  x86:
+    name: X86_64 VM Firmware
+    uses: ./.github/workflows/WRT-CORE.yml
+    with:
+      WRT_CONFIG: X86
+      WRT_THEME: bootstrap
+      WRT_NAME: CampusWRT
+      WRT_SSID: CampusWRT
+      WRT_WORD: 12345678
+      WRT_IP: 192.168.100.1
+      WRT_REPO: https://github.com/VIKINGYFY/immortalwrt.git
+      WRT_BRANCH: owrt
+      WRT_SOURCE: VIKINGYFY/immortalwrt
+      WRT_PACKAGE: ${{inputs.PACKAGE}}
+      WRT_TEST: ${{inputs.TEST || false}}

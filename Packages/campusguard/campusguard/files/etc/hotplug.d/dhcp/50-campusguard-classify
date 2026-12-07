@@ -1,0 +1,99 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Native ImmortalWrt dnsmasq DHCP hotplug classifier for CampusGuard
+# Triggered automatically by /usr/lib/dnsmasq/dhcp-script.sh with:
+#   ACTION (add|update|remove), IPADDR, MACADDR, HOSTNAME, DNSMASQ_VENDOR_CLASS
+
+[ -n "$IPADDR" ] || exit 0
+case "$IPADDR" in
+	*:* ) exit 0 ;; # IPv4 only
+esac
+
+DB_DIR="/tmp/campusguard"
+DB_FILE="${DB_DIR}/dhcp_clients.tsv"
+LOCK_FILE="${DB_DIR}/dhcp_clients.lock"
+
+mkdir -p "$DB_DIR"
+
+classify_device() {
+	local vendor_lc host_lc
+	vendor_lc="$(printf '%s' "${DNSMASQ_VENDOR_CLASS:-}" | tr 'A-Z' 'a-z')"
+	host_lc="$(printf '%s' "${HOSTNAME:-}" | tr 'A-Z' 'a-z')"
+
+	case "$vendor_lc" in
+		msft*|*windows*|udhcp*|*linux*)
+			echo "pc"
+			return 0
+			;;
+		android-dhcp*)
+			echo "mobile"
+			return 0
+			;;
+	esac
+
+	case "$host_lc" in
+		desktop-*|laptop-*|win-*|macbook*|imac*|mac-mini*|mac-studio*|macpro*|thinkpad*|surface*|pc-*|ubuntu*|debian*|fedora*|archlinux*|manjaro*)
+			echo "pc"
+			return 0
+			;;
+		iphone*|ipad*|ipod*|xiaomi*|redmi*|mi-*|poco*|oppo*|oneplus*|realme*|vivo*|iqoo*|huawei*|honor*|galaxy*|pixel*|sm-*|meizu*|nubia*|blackshark*|rog-phone*)
+			echo "mobile"
+			return 0
+			;;
+	esac
+
+	case "$vendor_lc" in
+		dhcpcd*)
+			echo "mobile"
+			return 0
+			;;
+	esac
+
+	echo "unknown"
+}
+
+sanitize_field() {
+	printf '%s' "$1" | tr '\t\r\n' '   '
+}
+
+lock "$LOCK_FILE"
+
+tmp="${DB_FILE}.tmp.$$"
+if [ -f "$DB_FILE" ]; then
+	awk -F '\t' -v ip="$IPADDR" '$1 != ip { print }' "$DB_FILE" > "$tmp" 2>/dev/null || : > "$tmp"
+else
+	: > "$tmp"
+fi
+
+cls="unknown"
+if [ "$ACTION" != "remove" ] && [ "$ACTION" != "del" ]; then
+	cls="$(classify_device)"
+	mac_s="$(sanitize_field "${MACADDR:-}")"
+	host_s="$(sanitize_field "${HOSTNAME:-}")"
+	vendor_s="$(sanitize_field "${DNSMASQ_VENDOR_CLASS:-}")"
+	printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$IPADDR" "$mac_s" "$host_s" "$vendor_s" "$cls" "$(date +%s)" >> "$tmp"
+fi
+
+mv -f "$tmp" "$DB_FILE"
+lock -u "$LOCK_FILE"
+
+# Live-update nftables DHCP sets if table inet campusguard is loaded
+if nft list table inet campusguard >/dev/null 2>&1; then
+	nft delete element inet campusguard dhcp_pc_ips "{ $IPADDR }" 2>/dev/null || true
+	nft delete element inet campusguard dhcp_mb_ips "{ $IPADDR }" 2>/dev/null || true
+
+	dhcp_cls_en="$(uci -q get campusguard.dual.dhcp_classify)"
+	[ -z "$dhcp_cls_en" ] && dhcp_cls_en="1"
+	if [ "$dhcp_cls_en" = "1" ] && [ "$ACTION" != "remove" ] && [ "$ACTION" != "del" ]; then
+		case "$cls" in
+			pc)
+				nft add element inet campusguard dhcp_pc_ips "{ $IPADDR }" 2>/dev/null || true
+				;;
+			mobile)
+				nft add element inet campusguard dhcp_mb_ips "{ $IPADDR }" 2>/dev/null || true
+				;;
+		esac
+	fi
+fi
+
+exit 0

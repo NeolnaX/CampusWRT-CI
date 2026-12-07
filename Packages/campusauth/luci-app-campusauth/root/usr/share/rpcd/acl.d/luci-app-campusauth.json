@@ -1,0 +1,17 @@
+{
+  "luci-app-campusauth": {
+    "description": "Grant UCI and ubus RPC access for CampusAuth",
+    "read": {
+      "uci": [ "campusauth", "network" ],
+      "ubus": {
+        "luci.campusauth": [ "status", "log", "read_file" ]
+      }
+    },
+    "write": {
+      "uci": [ "campusauth", "network" ],
+      "ubus": {
+        "luci.campusauth": [ "reload", "apply_netkeeper", "test_weblogin", "test_weblogin2", "test_esurfing", "portalrelay", "apply_schedules", "auto_ifdown", "auto_ifup", "write_file" ]
+      }
+    }
+  }
+}

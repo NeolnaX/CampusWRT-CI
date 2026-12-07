@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: MIT
+# CampusWRT-CI x86_64 Virtual Machine Profile (PVE / ESXi / VMware / KVM / Hyper-V)
+
+CONFIG_TARGET_x86=y
+CONFIG_TARGET_x86_64=y
+CONFIG_TARGET_x86_64_DEVICE_generic=y
+
+# === VM Disk Image Formats ===
+CONFIG_GRUB_IMAGES=y
+CONFIG_GRUB_EFI_IMAGES=y
+CONFIG_QCOW2_IMAGES=y
+CONFIG_VMDK_IMAGES=y
+CONFIG_TARGET_ROOTFS_SQUASHFS=y
+CONFIG_TARGET_ROOTFS_EXT4FS=n
+CONFIG_TARGET_KERNEL_PARTSIZE=64
+CONFIG_TARGET_ROOTFS_PARTSIZE=256
+
+# === Virtualization & Physical NIC Drivers ===
+CONFIG_PACKAGE_kmod-e1000=y
+CONFIG_PACKAGE_kmod-e1000e=y
+CONFIG_PACKAGE_kmod-igb=y
+CONFIG_PACKAGE_kmod-igc=y
+CONFIG_PACKAGE_kmod-ixgbe=y
+CONFIG_PACKAGE_kmod-r8169=y
+CONFIG_PACKAGE_kmod-vmxnet3=y
+CONFIG_PACKAGE_kmod-virtio-net=y
+CONFIG_PACKAGE_kmod-virtio-blk=y
+CONFIG_PACKAGE_kmod-virtio-scsi=y
+CONFIG_PACKAGE_kmod-virtio-console=y
+CONFIG_PACKAGE_kmod-virtio-balloon=y
+CONFIG_PACKAGE_kmod-virtio-rng=y
+CONFIG_PACKAGE_qemu-ga=y

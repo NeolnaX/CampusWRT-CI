@@ -1,0 +1,149 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# CampusGuard Live Self-Test & WAN Egress Verification CLI
+# Usage: campusguard-verify [--json] [--capture <seconds>]
+
+. /lib/functions.sh
+. /lib/functions/network.sh
+
+JSON_OUT=0
+CAP_SECS=0
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--json) JSON_OUT=1 ;;
+		--capture) shift; CAP_SECS="${1:-5}" ;;
+	esac
+	shift
+done
+
+ARCH="$(uname -m)"
+KVER="$(uname -r)"
+ENABLED="$(uci -q get campusguard.main.enabled || echo 0)"
+MODE="$(uci -q get campusguard.main.mode || echo single_pc)"
+BPF_JIT="$(cat /proc/sys/net/core/bpf_jit_enable 2>/dev/null || echo 0)"
+TCP_TS="$(cat /proc/sys/net/ipv4/tcp_timestamps 2>/dev/null || echo -1)"
+PORT_RANGE="$(cat /proc/sys/net/ipv4/ip_local_port_range 2>/dev/null | tr '\t' ' ')"
+SYN_RET="$(cat /proc/sys/net/ipv4/tcp_syn_retries 2>/dev/null || echo -1)"
+CC_ALGO="$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null || echo unknown)"
+FLOW_SW="$(uci -q get firewall.@defaults[0].flow_offloading || echo 0)"
+FLOW_HW="$(uci -q get firewall.@defaults[0].flow_offloading_hw || echo 0)"
+FW_FWD="$(uci -q get firewall.@defaults[0].forward || echo unknown)"
+FW_SYN="$(uci -q get firewall.@defaults[0].syn_flood || echo 0)"
+
+NFT_CG=0
+nft list table inet campusguard >/dev/null 2>&1 && NFT_CG=1
+NFT_UARF=0
+if nft list table inet campusguard 2>/dev/null | grep -q "chain postrouting_uarf"; then
+	NFT_UARF=1
+elif nft list table inet uarf >/dev/null 2>&1; then
+	NFT_UARF=1
+fi
+UARF_PID="$(pidof uarf-core 2>/dev/null || true)"
+UARF_RUNNING=0
+[ -n "$UARF_PID" ] && UARF_RUNNING=1
+NFQ_BOUND="$(wc -l < /proc/net/netfilter/nfnetlink_queue 2>/dev/null | awk '{print $1+0}')"
+
+network_flush_cache
+WAN_PC_IFACE="$(uci -q get campusguard.dual.wan_pc_iface || echo wan)"
+WAN_MB_IFACE="$(uci -q get campusguard.dual.wan_mb_iface || echo wan_mb)"
+network_get_device LAN_DEV lan
+[ -n "$LAN_DEV" ] || LAN_DEV="br-lan"
+network_get_device WAN_PC_DEV "$WAN_PC_IFACE"
+network_get_ipaddr WAN_PC_IP "$WAN_PC_IFACE"
+network_get_device WAN_MB_DEV "$WAN_MB_IFACE"
+network_get_ipaddr WAN_MB_IP "$WAN_MB_IFACE"
+
+WAN_VID="$(uci -q get "network.${WAN_PC_IFACE}.vendorid" || true)"
+WAN_HOST="$(uci -q get "network.${WAN_PC_IFACE}.hostname" || true)"
+WAN_REQ="$(uci -q get "network.${WAN_PC_IFACE}.reqopts" || true)"
+
+DNS_CONF=0
+[ -f /tmp/dnsmasq.d/campusguard.conf ] && DNS_CONF=1
+FILTER_AAAA="$(uci -q get dhcp.@dnsmasq[0].filter_aaaa || echo 0)"
+NTP_SRV="$(uci -q get system.ntp.enable_server || echo 0)"
+
+T1000_DEF="$(ip -4 route show table 1000 2>/dev/null | grep -c '^default' || true)"
+T1001_DEF="$(ip -4 route show table 1001 2>/dev/null | grep -c '^default' || true)"
+
+# Check UARF Aya eBPF TCX link (Linux 6.6+ fdinfo) or legacy cls_bpf on LAN bridge
+EBPF_TC_ACTIVE=0
+for pid in $UARF_PID; do
+	for fdinfo in "/proc/${pid}/fdinfo/"*; do
+		[ -r "$fdinfo" ] || continue
+		if grep -Eq '^link_type:[[:space:]]*tcx[[:space:]]*$' "$fdinfo" 2>/dev/null; then
+			EBPF_TC_ACTIVE=1
+			break 2
+		fi
+	done
+done
+if [ "$EBPF_TC_ACTIVE" = "0" ] && command -v tc >/dev/null 2>&1; then
+	if tc filter show dev "$LAN_DEV" ingress 2>/dev/null | grep -qiE 'uarf_tc_fastpath|uarf-ebpf|bpf'; then
+		EBPF_TC_ACTIVE=1
+	fi
+fi
+
+CAP_SUMMARY="skipped"
+if [ "$CAP_SECS" -gt 0 ] && [ -n "$WAN_PC_DEV" ] && command -v tcpdump >/dev/null 2>&1; then
+	CAP_TMP="/tmp/campusguard-cap.txt"
+	timeout "$CAP_SECS" tcpdump -i "$WAN_PC_DEV" -nn -v -c 50 "ip and src host ${WAN_PC_IP:-0.0.0.0}" > "$CAP_TMP" 2>/dev/null || true
+	TTLS="$(grep -oE 'ttl [0-9]+' "$CAP_TMP" | sort -u | tr '\n' ',' | sed 's/,$//')"
+	IDS="$(grep -oE 'id [0-9]+' "$CAP_TMP" | head -n 8 | tr '\n' ',' | sed 's/,$//')"
+	PKTS="$(grep -c 'ttl ' "$CAP_TMP" 2>/dev/null || echo 0)"
+	CAP_SUMMARY="pkts=${PKTS};ttls=${TTLS:-none};sample_ids=${IDS:-none}"
+	rm -f "$CAP_TMP"
+fi
+
+if [ "$JSON_OUT" -eq 1 ]; then
+	cat <<EOF
+{
+  "arch": "$ARCH",
+  "kernel": "$KVER",
+  "enabled": $ENABLED,
+  "mode": "$MODE",
+  "ebpf_jit": $BPF_JIT,
+  "ebpf_tc_active": $EBPF_TC_ACTIVE,
+  "uarf_running": $UARF_RUNNING,
+  "nfq_bound": ${NFQ_BOUND:-0},
+  "nft_campusguard": $NFT_CG,
+  "nft_uarf": $NFT_UARF,
+  "flow_offloading_sw": ${FLOW_SW:-0},
+  "flow_offloading_hw": ${FLOW_HW:-0},
+  "firewall_forward": "$FW_FWD",
+  "firewall_syn_flood": ${FW_SYN:-0},
+  "sysctl_tcp_timestamps": $TCP_TS,
+  "sysctl_port_range": "$PORT_RANGE",
+  "sysctl_syn_retries": $SYN_RET,
+  "sysctl_cc": "$CC_ALGO",
+  "wan_pc_dev": "${WAN_PC_DEV:-none}",
+  "wan_pc_ip": "${WAN_PC_IP:-none}",
+  "wan_mb_dev": "${WAN_MB_DEV:-none}",
+  "wan_mb_ip": "${WAN_MB_IP:-none}",
+  "dhcp_vendorid": "${WAN_VID:-none}",
+  "dhcp_hostname": "${WAN_HOST:-none}",
+  "dhcp_reqopts": "${WAN_REQ:-none}",
+  "dns_blocklist": $DNS_CONF,
+  "dns_filter_aaaa": ${FILTER_AAAA:-0},
+  "ntp_server": ${NTP_SRV:-0},
+  "table_1000_default": ${T1000_DEF:-0},
+  "table_1001_default": ${T1001_DEF:-0},
+  "capture": "$CAP_SUMMARY"
+}
+EOF
+	exit 0
+fi
+
+echo "================ CampusGuard Verification ================"
+echo "System      : $ARCH | Kernel $KVER | CC=$CC_ALGO"
+echo "Status      : enabled=$ENABLED | mode=$MODE"
+echo "eBPF / UARF : bpf_jit=$BPF_JIT | tcx_ebpf=$EBPF_TC_ACTIVE | uarf_running=$UARF_RUNNING (pid=${UARF_PID:-none}) | nfq_queues=$NFQ_BOUND"
+echo "nftables    : table campusguard=$NFT_CG | uarf_dispatch=$NFT_UARF"
+echo "Hardening   : forward=$FW_FWD | syn_flood=$FW_SYN | flow_offload_sw=$FLOW_SW | flow_offload_hw=$FLOW_HW"
+echo "TCP Stack   : tcp_timestamps=$TCP_TS | syn_retries=$SYN_RET | port_range=$PORT_RANGE"
+echo "WAN PC      : iface=$WAN_PC_IFACE dev=${WAN_PC_DEV:-none} ip=${WAN_PC_IP:-none} table1000_default=$T1000_DEF"
+echo "WAN Mobile  : iface=$WAN_MB_IFACE dev=${WAN_MB_DEV:-none} ip=${WAN_MB_IP:-none} table1001_default=$T1001_DEF"
+echo "DHCP Spoof  : vendorid='${WAN_VID:-none}' hostname='${WAN_HOST:-none}'"
+echo "DHCP Opt55  : ${WAN_REQ:-none}"
+echo "DNS / NTP   : blocklist=$DNS_CONF | filter_aaaa=$FILTER_AAAA | ntp_server=$NTP_SRV"
+echo "WAN Capture : $CAP_SUMMARY"
+echo "=========================================================="

@@ -1,0 +1,335 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Pure nftables (fw4-native) ruleset generator for CampusGuard
+# All rules live atomically inside 'table inet campusguard'.
+
+. /lib/functions.sh
+. /lib/functions/network.sh
+
+CG_NFT_FILE="/tmp/campusguard/rules.nft"
+CG_DHCP_DB="/tmp/campusguard/dhcp_clients.tsv"
+
+cg_enforce_flow_offload_safety() {
+	local disable_offload="$1"
+	[ "$disable_offload" = "1" ] || return 0
+
+	local cur_sw cur_hw changed=0
+	cur_sw="$(uci -q get firewall.@defaults[0].flow_offloading)"
+	cur_hw="$(uci -q get firewall.@defaults[0].flow_offloading_hw)"
+
+	if [ "$cur_sw" = "1" ]; then
+		uci set firewall.@defaults[0].flow_offloading='0'
+		changed=1
+	fi
+	if [ "$cur_hw" = "1" ]; then
+		uci set firewall.@defaults[0].flow_offloading_hw='0'
+		changed=1
+	fi
+	if [ "$changed" -eq 1 ]; then
+		uci commit firewall
+		/etc/init.d/firewall reload >/dev/null 2>&1 || true
+	fi
+
+	# Also remove bridge fw4 flow_offload rules so nf_conntrack_bridge never drops IPv6 NFQUEUE packets
+	local br_handles br_h
+	br_handles="$(nft -a list chain bridge fw4 flow_offload 2>/dev/null | awk '/flow (add|offload) @/ {print $NF}')"
+	for br_h in $br_handles; do
+		nft delete rule bridge fw4 flow_offload handle "$br_h" 2>/dev/null || true
+	done
+}
+
+cg_clear_nft_rules() {
+	nft delete table inet campusguard 2>/dev/null || true
+	rm -f "$CG_NFT_FILE"
+}
+
+cg_apply_nft_rules() {
+	local mode="$1"
+	local ttl_enabled="$2"
+	local ttl_value="$3"
+	local tracert="$4"
+	local dscp_zero="$5"
+	local icmp_filter="$6"
+	local dns_hijack="$7"
+	local dns_block_tcp53="$8"
+	local ntp_hijack="$9"
+	local block_quic="${10}"
+	local ipv6_guard="${11}"
+	local wan_pc_iface="${12}"
+	local wan_mb_iface="${13}"
+	local pc_ttl_thresh="${14}"
+	local ua_enabled="${15:-1}"
+	local pc_q_spec="${16:-10010-10013}"
+	local mb_q_spec="${17:-10020-10021}"
+	local dhcp_classify="${18:-1}"
+	local per_packet_l3="${19:-1}"
+	local desync_inject="${20:-0}"
+	local uarf_active="${21:-1}"
+
+	network_flush_cache
+	local lan_dev lan_ip lan_net wan_pc_dev wan_mb_dev wan_pc_ip wan_mb_ip
+	network_get_device lan_dev lan
+	[ -n "$lan_dev" ] || lan_dev="br-lan"
+	network_get_ipaddr lan_ip lan
+	[ -n "$lan_ip" ] || lan_ip="$(uci -q get network.lan.ipaddr)"
+	lan_net="$(ip -4 route show dev "$lan_dev" proto kernel scope link 2>/dev/null | awk '{print $1; exit}')"
+
+	network_get_device wan_pc_dev "$wan_pc_iface"
+	[ -n "$wan_pc_dev" ] || wan_pc_dev="$(uci -q get "network.${wan_pc_iface}.device")"
+	network_get_ipaddr wan_pc_ip "$wan_pc_iface"
+	network_get_device wan_mb_dev "$wan_mb_iface"
+	[ -n "$wan_mb_dev" ] || wan_mb_dev="$(uci -q get "network.${wan_mb_iface}.device")"
+	network_get_ipaddr wan_mb_ip "$wan_mb_iface"
+
+	# Collect per-client UCI policies (manual route override, ban, KB/s rate cap)
+	local manual_pc_elems="" manual_mb_elems="" banned_ip_elems="" banned_mac_elems=""
+	local dhcp_pc_elems="" dhcp_mb_elems=""
+	local rate_rules_file="/tmp/campusguard/rate_rules.nft.frag"
+	mkdir -p /tmp/campusguard
+	: > "$rate_rules_file"
+
+	_cg_append_elem() {
+		local cur="$1" val="$2"
+		if [ -z "$cur" ]; then
+			printf '%s' "$val"
+		else
+			printf '%s, %s' "$cur" "$val"
+		fi
+	}
+
+	_cg_collect_client() {
+		local cfg="$1"
+		local c_en c_ip c_mac c_route c_ban c_dl c_ul
+		config_get_bool c_en "$cfg" enabled 1
+		[ "$c_en" = "1" ] || return 0
+		config_get c_ip "$cfg" ip ""
+		config_get c_mac "$cfg" mac ""
+		config_get c_route "$cfg" route "auto"
+		config_get_bool c_ban "$cfg" ban 0
+		config_get c_dl "$cfg" dl_kbps 0
+		config_get c_ul "$cfg" ul_kbps 0
+
+		# Validate IPv4 format strictly before emitting nft syntax
+		if [ -n "$c_ip" ] && ! printf '%s' "$c_ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+			c_ip=""
+		fi
+		# Validate MAC format strictly
+		if [ -n "$c_mac" ] && ! printf '%s' "$c_mac" | grep -qE '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$'; then
+			c_mac=""
+		fi
+
+		if [ "$c_ban" = "1" ]; then
+			[ -n "$c_ip" ] && banned_ip_elems="$(_cg_append_elem "$banned_ip_elems" "$c_ip")"
+			[ -n "$c_mac" ] && banned_mac_elems="$(_cg_append_elem "$banned_mac_elems" "$c_mac")"
+		fi
+
+		if [ -n "$c_ip" ]; then
+			case "$c_route" in
+				pc)     manual_pc_elems="$(_cg_append_elem "$manual_pc_elems" "$c_ip")" ;;
+				mobile) manual_mb_elems="$(_cg_append_elem "$manual_mb_elems" "$c_ip")" ;;
+			esac
+
+			case "$c_dl" in
+				''|*[!0-9]*) c_dl=0 ;;
+			esac
+			case "$c_ul" in
+				''|*[!0-9]*) c_ul=0 ;;
+			esac
+
+			if [ "$c_dl" -gt 0 ]; then
+				local dl_burst=$(( c_dl / 4 ))
+				[ "$dl_burst" -lt 32 ] && dl_burst=32
+				echo "        oifname \"$lan_dev\" ip daddr $c_ip limit rate over ${c_dl} kbytes/second burst ${dl_burst} kbytes drop" >> "$rate_rules_file"
+			fi
+			if [ "$c_ul" -gt 0 ]; then
+				local ul_burst=$(( c_ul / 4 ))
+				[ "$ul_burst" -lt 32 ] && ul_burst=32
+				echo "        iifname \"$lan_dev\" ip saddr $c_ip limit rate over ${c_ul} kbytes/second burst ${ul_burst} kbytes drop" >> "$rate_rules_file"
+			fi
+		fi
+	}
+
+	config_load campusguard
+	config_foreach _cg_collect_client client
+
+	# Reload DHCP-learned client classifications if enabled
+	if [ "$dhcp_classify" = "1" ] && [ -f "$CG_DHCP_DB" ]; then
+		while IFS='	' read -r d_ip d_mac d_host d_vendor d_cls d_ts; do
+			[ -n "$d_ip" ] || continue
+			printf '%s' "$d_ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || continue
+			case "$d_cls" in
+				pc)     dhcp_pc_elems="$(_cg_append_elem "$dhcp_pc_elems" "$d_ip")" ;;
+				mobile) dhcp_mb_elems="$(_cg_append_elem "$dhcp_mb_elems" "$d_ip")" ;;
+			esac
+		done < "$CG_DHCP_DB"
+	fi
+
+	{
+		echo "table inet campusguard {"
+
+		echo "    set dhcp_pc_ips {"
+		echo "        type ipv4_addr"
+		[ -n "$dhcp_pc_elems" ] && echo "        elements = { $dhcp_pc_elems }"
+		echo "    }"
+		echo "    set dhcp_mb_ips {"
+		echo "        type ipv4_addr"
+		[ -n "$dhcp_mb_elems" ] && echo "        elements = { $dhcp_mb_elems }"
+		echo "    }"
+		echo "    set manual_pc_ips {"
+		echo "        type ipv4_addr"
+		[ -n "$manual_pc_elems" ] && echo "        elements = { $manual_pc_elems }"
+		echo "    }"
+		echo "    set manual_mb_ips {"
+		echo "        type ipv4_addr"
+		[ -n "$manual_mb_elems" ] && echo "        elements = { $manual_mb_elems }"
+		echo "    }"
+		echo "    set banned_ips {"
+		echo "        type ipv4_addr"
+		[ -n "$banned_ip_elems" ] && echo "        elements = { $banned_ip_elems }"
+		echo "    }"
+		echo "    set banned_macs {"
+		echo "        type ether_addr"
+		[ -n "$banned_mac_elems" ] && echo "        elements = { $banned_mac_elems }"
+		echo "    }"
+
+		# 1. Early PREROUTING ban + classification (BEFORE routing & dstnat)
+		echo "    chain prerouting_classify {"
+		echo "        type filter hook prerouting priority mangle - 10; policy accept;"
+		# Block banned LAN clients from WAN egress (keeps router LAN & DHCP reachable)
+		echo "        iifname \"$lan_dev\" ip daddr != { ${lan_ip:-192.168.10.1}, 255.255.255.255 } ip saddr @banned_ips drop"
+		echo "        iifname \"$lan_dev\" meta iiftype ether ip daddr != { ${lan_ip:-192.168.10.1}, 255.255.255.255 } ether saddr @banned_macs drop"
+		if [ "$mode" = "dual_split" ]; then
+			echo "        iifname != \"$lan_dev\" return"
+			echo "        ip daddr { 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return"
+			[ -n "$lan_net" ] && echo "        ip daddr $lan_net return"
+			[ -n "$lan_ip" ] && echo "        ip daddr $lan_ip return"
+			# Priority 1: Manual per-client routing overrides
+			echo "        ct mark & 0xf0000000 == 0 ip saddr @manual_pc_ips ct mark set ct mark & 0x0fffffff | 0x10000000"
+			echo "        ct mark & 0xf0000000 == 0 ip saddr @manual_mb_ips ct mark set ct mark & 0x0fffffff | 0x20000000"
+			# Priority 2: Dynamic DHCP Option 60 / Hostname fingerprints (handles macOS/Linux TTL=64 laptops)
+			if [ "$dhcp_classify" = "1" ]; then
+				echo "        ct mark & 0xf0000000 == 0 ip saddr @dhcp_pc_ips ct mark set ct mark & 0x0fffffff | 0x10000000"
+				echo "        ct mark & 0xf0000000 == 0 ip saddr @dhcp_mb_ips ct mark set ct mark & 0x0fffffff | 0x20000000"
+			fi
+			# Priority 3: Fallback original-TTL classification
+			echo "        ct mark & 0xf0000000 == 0 ip ttl <= $pc_ttl_thresh ct mark set ct mark & 0x0fffffff | 0x20000000"
+			echo "        ct mark & 0xf0000000 == 0 ip ttl > $pc_ttl_thresh ct mark set ct mark & 0x0fffffff | 0x10000000"
+			echo "        meta mark set meta mark & 0x0fffffff | ct mark & 0xf0000000"
+		fi
+		echo "    }"
+
+		# 2. NAT PREROUTING: DNS & NTP hijack (no TCP proxy REDIRECT needed — UARF operates via NFQUEUE!)
+		echo "    chain prerouting_nat {"
+		echo "        type nat hook prerouting priority dstnat - 30; policy accept;"
+		if [ "$dns_hijack" = "1" ]; then
+			echo "        iifname \"$lan_dev\" udp dport 53 redirect to :53"
+		fi
+		if [ "$dns_block_tcp53" = "1" ]; then
+			# Intercept external TCP/53 & DoT/853 so input_guard sends TCP RST
+			echo "        iifname \"$lan_dev\" tcp dport { 53, 853 } redirect to :53"
+		fi
+		if [ "$ntp_hijack" = "1" ]; then
+			echo "        iifname \"$lan_dev\" udp dport 123 redirect to :123"
+		fi
+		echo "    }"
+
+		# 3. INPUT guard: force LAN DNS onto UDP/53 -> local dnsmasq/DoH
+		echo "    chain input_guard {"
+		echo "        type filter hook input priority filter - 5; policy accept;"
+		if [ "$dns_block_tcp53" = "1" ]; then
+			echo "        iifname \"$lan_dev\" tcp dport 53 reject with tcp reset"
+		fi
+		echo "    }"
+
+		# 4. FORWARD guard: Ban, per-IP rate limits, QUIC block, TCP/53 & DoT block, IPv6 leak guard, ICMP filter
+		echo "    chain forward_guard {"
+		echo "        type filter hook forward priority filter - 5; policy accept;"
+		echo "        iifname \"$lan_dev\" ip saddr @banned_ips drop"
+		echo "        oifname \"$lan_dev\" ip daddr @banned_ips drop"
+		echo "        iifname \"$lan_dev\" meta iiftype ether ether saddr @banned_macs drop"
+		if [ -s "$rate_rules_file" ]; then
+			cat "$rate_rules_file"
+		fi
+		if [ "$block_quic" = "1" ]; then
+			echo "        iifname \"$lan_dev\" udp dport 443 reject"
+		fi
+		if [ "$dns_block_tcp53" = "1" ]; then
+			echo "        iifname \"$lan_dev\" tcp dport { 53, 853 } reject with tcp reset"
+		fi
+		if [ "$ipv6_guard" = "1" ]; then
+			echo "        iifname \"$lan_dev\" meta nfproto ipv6 drop"
+		fi
+		if [ "$icmp_filter" = "1" ]; then
+			echo "        oifname != \"$lan_dev\" icmp type { destination-unreachable, redirect } drop"
+		fi
+		echo "    }"
+
+		# 5. OUTPUT guard: suppress router ICMP redirect/unreachable leaks
+		echo "    chain output_guard {"
+		echo "        type filter hook output priority filter - 5; policy accept;"
+		if [ "$icmp_filter" = "1" ]; then
+			echo "        oifname != \"$lan_dev\" icmp type { destination-unreachable, redirect } drop"
+		fi
+		echo "    }"
+
+		# 5.5 POSTROUTING UARF NFQUEUE dispatch (priority mangle - 5, BEFORE postrouting_mangle TTL/DSCP)
+		if [ "$uarf_active" = "1" ]; then
+			echo "    chain postrouting_uarf {"
+			echo "        type filter hook postrouting priority mangle - 5; policy accept;"
+			# Bypass fake desync-inject packets & PortalRelay client bypass marks (preserve upper 4 routing bits)
+			echo "        meta mark & 0x0fffffff == 0x200cf meta mark set meta mark & 0xf0000000 counter return"
+			# Sync eBPF TC fast-path marks while preserving upper 4 dual-WAN routing bits
+			echo "        meta l4proto tcp ct direction original meta mark & 0x0fffffff == 0x2002c ct mark set ct mark & 0xf0000000 | 44 meta mark set meta mark & 0xf0000000 counter return"
+			echo "        meta l4proto tcp ct direction original meta mark & 0x0fffffff == 0x2002d ct mark set ct mark & 0xf0000000 | 44 meta mark set meta mark & 0xf0000000 counter return"
+			echo "        meta l4proto tcp ct direction original meta mark & 0x0fffffff == 0x2002e meta mark set meta mark & 0xf0000000 counter return"
+			if [ "$desync_inject" = "1" ]; then
+				echo "        ct direction reply iifname { \"lo\", \"$lan_dev\", \"singtun*\", \"tun*\", \"utun*\", \"Meta\" } return"
+				echo "        ct direction reply ip saddr { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } return"
+				echo "        oifname \"$lan_dev\" fib saddr type != local fib daddr type != local meta l4proto tcp ct direction reply tcp flags & (syn | ack) == (syn | ack) tcp sport != 22 counter queue num ${pc_q_spec} bypass"
+			fi
+			# Only inspect LAN-forwarded WAN traffic (exempt router-originated portal/esurfing/weblogin clients & local/TUN/private/multicast)
+			echo "        iifname != \"$lan_dev\" return"
+			echo "        oifname { \"lo\", \"$lan_dev\", \"singtun*\", \"tun*\", \"utun*\", \"Meta\" } return"
+			echo "        tcp dport 22 return"
+			echo "        ip daddr { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 255.255.255.255 } return"
+			echo "        ip6 daddr { ::1/128, fc00::/7, fe80::/10, ff00::/8 } return"
+			# In pure-UA mode (no per-packet L3), skip confirmed non-HTTP flows (ct mark lower bits == 43)
+			[ "$per_packet_l3" = "0" ] && echo "        meta l4proto tcp ct direction original ct mark & 0x0fffffff == 43 return"
+			if [ "$mode" = "dual_split" ]; then
+				[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original ct mark & 0xf0000000 == 0x20000000 counter queue num ${mb_q_spec}"
+				[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original counter queue num ${pc_q_spec}"
+				echo "        meta l4proto tcp ct direction original ct mark & 0xf0000000 == 0x20000000 counter queue num ${mb_q_spec}"
+				echo "        meta l4proto tcp ct direction original counter queue num ${pc_q_spec}"
+			else
+				[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original counter queue num ${pc_q_spec}"
+				echo "        meta l4proto tcp ct direction original counter queue num ${pc_q_spec}"
+			fi
+			echo "    }"
+		fi
+
+		# 6. POSTROUTING mangle: DSCP zeroing & per-WAN TTL normalization
+		echo "    chain postrouting_mangle {"
+		echo "        type filter hook postrouting priority mangle; policy accept;"
+		if [ "$dscp_zero" = "1" ]; then
+			echo "        oifname != \"$lan_dev\" ip dscp set cs0"
+		fi
+		if [ "$ttl_enabled" = "1" ]; then
+			local ttl_cond=""
+			[ "$tracert" = "1" ] && ttl_cond="ip ttl > 32 "
+			if [ "$mode" = "dual_split" ]; then
+				[ -n "$wan_pc_dev" ] && echo "        oifname \"$wan_pc_dev\" ${ttl_cond}ip ttl set 128"
+				[ -n "$wan_mb_dev" ] && echo "        oifname \"$wan_mb_dev\" ${ttl_cond}ip ttl set 64"
+			else
+				local eff_ttl="$ttl_value"
+				[ "$mode" = "single_mb" ] && [ "$eff_ttl" = "128" ] && eff_ttl="64"
+				echo "        oifname != \"$lan_dev\" ${ttl_cond}ip ttl set $eff_ttl"
+			fi
+		fi
+		echo "    }"
+
+		echo "}"
+	} > "$CG_NFT_FILE"
+
+	nft delete table inet campusguard 2>/dev/null || true
+	nft -f "$CG_NFT_FILE"
+}

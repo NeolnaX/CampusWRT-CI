@@ -1,0 +1,37 @@
+{
+  "admin/services/campusauth": {
+    "title": "校园网认证中心",
+    "order": 21,
+    "action": {
+      "type": "firstchild"
+    },
+    "depends": {
+      "acl": [ "luci-app-campusauth" ],
+      "uci": { "campusauth": true }
+    }
+  },
+  "admin/services/campusauth/auth": {
+    "title": "认证配置",
+    "order": 10,
+    "action": {
+      "type": "view",
+      "path": "campusauth/auth"
+    }
+  },
+  "admin/services/campusauth/ops": {
+    "title": "定时任务 / 看门狗 / PPPoE",
+    "order": 15,
+    "action": {
+      "type": "view",
+      "path": "campusauth/ops"
+    }
+  },
+  "admin/services/campusauth/files": {
+    "title": "脚本编辑与实时日志",
+    "order": 20,
+    "action": {
+      "type": "view",
+      "path": "campusauth/files"
+    }
+  }
+}

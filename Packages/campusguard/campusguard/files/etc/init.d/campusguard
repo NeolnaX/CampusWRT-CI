@@ -1,0 +1,264 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: MIT
+
+USE_PROCD=1
+START=95
+STOP=10
+
+. /lib/functions.sh
+. /lib/functions/network.sh
+. /lib/campusguard/dhcp_fingerprint.sh
+. /lib/campusguard/dual_wan.sh
+. /lib/campusguard/nft_rules.sh
+. /lib/campusguard/dns_rules.sh
+
+UARF_BIN="/usr/bin/uarf-core"
+UARF_EBPF_OBJ="/usr/lib/uarf/uarf-ebpf"
+
+cg_apply_sysctls() {
+	local mode="$1"
+	local tcpts_strip="$2"
+
+	if [ "$tcpts_strip" = "1" ]; then
+		sysctl -qw net.ipv4.tcp_timestamps=0 2>/dev/null || true
+	else
+		sysctl -qw net.ipv4.tcp_timestamps=1 2>/dev/null || true
+	fi
+
+	case "$mode" in
+		single_mb)
+			sysctl -qw net.ipv4.ip_local_port_range="32768 60999" 2>/dev/null || true
+			sysctl -qw net.ipv4.tcp_syn_retries=6 2>/dev/null || true
+			;;
+		single_pc|dual_split|*)
+			sysctl -qw net.ipv4.ip_local_port_range="49152 65534" 2>/dev/null || true
+			sysctl -qw net.ipv4.tcp_syn_retries=2 2>/dev/null || true
+			;;
+	esac
+
+	# Enable BBR if available in kernel
+	if grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null; then
+		sysctl -qw net.ipv4.tcp_congestion_control=bbr 2>/dev/null || true
+	fi
+}
+
+cg_spawn_uarf_instance() {
+	local name="$1"
+	local q_start="$2"
+	local q_count="$3"
+	local ua_mode="$4"
+	local ua_str="$5"
+	local attach_ebpf="$6"
+	local lan_dev="$7"
+	local ipid_enabled="$8"
+	local tcpts_strip="$9"
+	local tcpwin_norm="${10}"
+	local desync_reorder="${11}"
+	local desync_inject="${12}"
+	local desync_inject_ttl="${13}"
+	local desync_ports="${14}"
+
+	procd_open_instance "$name"
+	procd_set_param command "$UARF_BIN" -q "$q_start" -n "$q_count" --ttl 0 --bypass-intranet
+	if [ "$ua_mode" != "f_fill" ] && [ -n "$ua_str" ]; then
+		procd_append_param command -f "$ua_str"
+	fi
+	if [ "$attach_ebpf" = "1" ] && [ -s "$UARF_EBPF_OBJ" ]; then
+		procd_append_param command --ebpf "$UARF_EBPF_OBJ" --ebpf-iface "$lan_dev" --ebpf-dir ingress
+	fi
+	[ "$ipid_enabled" = "1" ] && procd_append_param command --ipid-zero
+	[ "$tcpts_strip" = "1" ] && procd_append_param command --tcp-ts-clear
+	[ "$tcpwin_norm" = "1" ] && procd_append_param command --tcp-win 65535
+	[ "$desync_reorder" = "1" ] && procd_append_param command --desync-reorder
+	if [ "$desync_inject" = "1" ]; then
+		procd_append_param command --desync-inject --desync-inject-ttl "$desync_inject_ttl"
+	fi
+	if [ -n "$desync_ports" ] && { [ "$desync_reorder" = "1" ] || [ "$desync_inject" = "1" ]; }; then
+		procd_append_param command --desync-ports "$desync_ports"
+	fi
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+start_service() {
+	config_load campusguard
+
+	local enabled mode
+	config_get_bool enabled main enabled 0
+	if [ "$enabled" != "1" ]; then
+		stop_service
+		return 0
+	fi
+
+	config_get mode main mode "single_pc"
+
+	local ttl_enabled ttl_value tracert ipid_enabled tcpts_strip tcpwin_norm ebpf_offload
+	local dscp_zero icmp_filter ua_enabled ua_mode uarf_queues pc_ua mb_ua
+	local desync_reorder desync_inject desync_inject_ttl desync_ports
+	local dns_hijack dns_block_tcp53 dns_filter_aaaa dns_telemetry_block ntp_hijack
+	local block_quic ipv6_guard disable_flow_offload dhcp_fp
+
+	config_get_bool ttl_enabled main ttl_enabled 1
+	config_get ttl_value main ttl_value 128
+	config_get_bool tracert main tracert_passthrough 1
+	config_get_bool ipid_enabled main ipid_enabled 1
+	config_get_bool tcpts_strip main tcpts_strip 1
+	config_get_bool tcpwin_norm main tcpwin_norm 1
+	config_get_bool ebpf_offload main ebpf_offload 1
+	config_get_bool dscp_zero main dscp_zero 1
+	config_get_bool icmp_filter main icmp_filter 1
+	config_get_bool ua_enabled main ua_enabled 1
+	config_get ua_mode main ua_mode "custom"
+	config_get uarf_queues main uarf_queues 4
+	config_get pc_ua main pc_ua "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+	config_get mb_ua main mb_ua "Mozilla/5.0 (Linux; Android 15; 24129PN74C) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
+	config_get_bool desync_reorder main desync_reorder 0
+	config_get_bool desync_inject main desync_inject 0
+	config_get desync_inject_ttl main desync_inject_ttl 3
+	config_get desync_ports main desync_ports "80,443"
+	config_get_bool dns_hijack main dns_hijack 1
+	config_get_bool dns_block_tcp53 main dns_block_tcp53 1
+	config_get_bool dns_filter_aaaa main dns_filter_aaaa 1
+	config_get_bool dns_telemetry_block main dns_telemetry_block 1
+	config_get_bool ntp_hijack main ntp_hijack 1
+	config_get_bool block_quic main block_quic 1
+	config_get_bool ipv6_guard main ipv6_guard 1
+	config_get_bool disable_flow_offload main disable_flow_offload 1
+	config_get dhcp_fp main dhcp_fingerprint "windows"
+
+	local wan_pc_iface wan_mb_iface topology failover_policy wan_mb_device wan_mb_mac pc_ttl_thresh pc_q_start mb_q_start pc_table mb_table pc_dhcp mb_dhcp dhcp_classify
+	config_get wan_pc_iface dual wan_pc_iface "wan"
+	config_get wan_mb_iface dual wan_mb_iface "wan_mb"
+	config_get topology dual topology "auto"
+	config_get failover_policy dual failover_policy "fallback"
+	config_get wan_mb_device dual wan_mb_device ""
+	config_get wan_mb_mac dual wan_mb_mac ""
+	config_get pc_ttl_thresh dual pc_ttl_threshold 64
+	config_get pc_q_start dual pc_queue_start 10010
+	config_get mb_q_start dual mb_queue_start 10020
+	config_get pc_table dual pc_table 1000
+	config_get mb_table dual mb_table 1001
+	config_get pc_dhcp dual pc_dhcp_profile "windows"
+	config_get mb_dhcp dual mb_dhcp_profile "android"
+	config_get_bool dhcp_classify dual dhcp_classify 1
+
+	case "$uarf_queues" in ''|*[!0-9]*) uarf_queues=4 ;; esac
+	[ "$uarf_queues" -lt 1 ] && uarf_queues=1
+	[ "$uarf_queues" -gt 16 ] && uarf_queues=16
+
+	# Stop standalone uarf init service to avoid table/queue collisions
+	/etc/init.d/uarf stop >/dev/null 2>&1 || true
+
+	# 1. ARM HWNAT / Software Flow Offloading safety (+ bridge fw4 IPv6 NFQUEUE guard)
+	cg_enforce_flow_offload_safety "$disable_flow_offload"
+
+	# 2. TCP/IP stack sysctls
+	cg_apply_sysctls "$mode" "$tcpts_strip"
+
+	# 3. DHCP fingerprints & Dual-WAN topology
+	if [ "$mode" = "dual_split" ]; then
+		cg_setup_dual_wan_iface "$wan_pc_iface" "$wan_mb_iface" "$topology" "$wan_mb_device" "$wan_mb_mac"
+		cg_apply_dhcp_profile "$wan_pc_iface" "$pc_dhcp"
+		cg_apply_dhcp_profile "$wan_mb_iface" "$mb_dhcp"
+		cg_refresh_policy_routes "$wan_pc_iface" "$wan_mb_iface" "$pc_table" "$mb_table" "$failover_policy"
+	else
+		cg_clear_policy_routes "$pc_table" "$mb_table"
+		local eff_dhcp="$dhcp_fp"
+		[ "$mode" = "single_mb" ] && [ "$eff_dhcp" = "windows" ] && eff_dhcp="android"
+		cg_apply_dhcp_profile "$wan_pc_iface" "$eff_dhcp"
+	fi
+
+	# 4. DNS telemetry blocklist, AAAA filter, NTP server
+	cg_apply_dns_rules "$mode" "$dns_telemetry_block" "$dns_filter_aaaa" "$ntp_hijack"
+
+	local lan_dev=""
+	network_flush_cache
+	network_get_device lan_dev lan
+	[ -n "$lan_dev" ] || lan_dev="br-lan"
+
+	local uarf_active=0
+	if [ -x "$UARF_BIN" ] && { [ "$ua_enabled" = "1" ] || [ "$ipid_enabled" = "1" ] || [ "$tcpts_strip" = "1" ] || [ "$tcpwin_norm" = "1" ] || [ "$desync_reorder" = "1" ] || [ "$desync_inject" = "1" ]; }; then
+		uarf_active=1
+	fi
+
+	local pc_q_spec mb_q_spec single_end pc_end mb_end
+	if [ "$mode" = "dual_split" ]; then
+		pc_end=$((pc_q_start + 1))
+		mb_end=$((mb_q_start + 1))
+		pc_q_spec="${pc_q_start}-${pc_end}"
+		mb_q_spec="${mb_q_start}-${mb_end}"
+	else
+		single_end=$((pc_q_start + uarf_queues - 1))
+		if [ "$single_end" -gt "$pc_q_start" ]; then
+			pc_q_spec="${pc_q_start}-${single_end}"
+		else
+			pc_q_spec="${pc_q_start}"
+		fi
+		mb_q_spec="${mb_q_start}-$((mb_q_start + 1))"
+	fi
+
+	# 5. Atomic nftables ruleset (includes postrouting_uarf NFQUEUE dispatch)
+	cg_apply_nft_rules \
+		"$mode" "$ttl_enabled" "$ttl_value" "$tracert" "$dscp_zero" "$icmp_filter" \
+		"$dns_hijack" "$dns_block_tcp53" "$ntp_hijack" "$block_quic" "$ipv6_guard" \
+		"$wan_pc_iface" "$wan_mb_iface" "$pc_ttl_thresh" "$ua_enabled" "$pc_q_spec" "$mb_q_spec" \
+		"$dhcp_classify" "$ipid_enabled" "$desync_inject" "$uarf_active"
+
+	# 6. Launch UARF (NeolnaX/ua2f-rs: Rust NFQUEUE Streaming HTTP DFA + Aya eBPF TCX + DPI Desync)
+	if [ "$uarf_active" = "1" ]; then
+		if [ "$mode" = "dual_split" ]; then
+			# Dual-Terminal Mode:
+			# - uarf_pc (queues 10010-10011, PC UA + Aya eBPF TCX ingress on br-lan for L3/empty-ACK)
+			# - uarf_mb (queues 10020-10021, Mobile UA)
+			cg_spawn_uarf_instance "uarf_pc" "$pc_q_start" 2 "$ua_mode" "$pc_ua" \
+				"$ebpf_offload" "$lan_dev" "$ipid_enabled" "$tcpts_strip" "$tcpwin_norm" \
+				"$desync_reorder" "$desync_inject" "$desync_inject_ttl" "$desync_ports"
+			cg_spawn_uarf_instance "uarf_mb" "$mb_q_start" 2 "$ua_mode" "$mb_ua" \
+				"0" "$lan_dev" "$ipid_enabled" "$tcpts_strip" "$tcpwin_norm" \
+				"$desync_reorder" "$desync_inject" "$desync_inject_ttl" "$desync_ports"
+		else
+			local eff_ua="$pc_ua"
+			[ "$mode" = "single_mb" ] && eff_ua="$mb_ua"
+			cg_spawn_uarf_instance "uarf" "$pc_q_start" "$uarf_queues" "$ua_mode" "$eff_ua" \
+				"$ebpf_offload" "$lan_dev" "$ipid_enabled" "$tcpts_strip" "$tcpwin_norm" \
+				"$desync_reorder" "$desync_inject" "$desync_inject_ttl" "$desync_ports"
+		fi
+	fi
+
+	# 7. Optional Web Portal Keepalive Daemon
+	local portal_enabled
+	config_get_bool portal_enabled portal enabled 0
+	if [ "$portal_enabled" = "1" ]; then
+		procd_open_instance "portal"
+		procd_set_param command /lib/campusguard/portal_keepalive.sh
+		procd_set_param respawn 3600 10 5
+		procd_close_instance
+	fi
+
+	mkdir -p /tmp/campusguard
+	printf '%s\n' "$mode" > /tmp/campusguard/active_mode
+}
+
+stop_service() {
+	config_load campusguard
+	local pc_table mb_table
+	config_get pc_table dual pc_table 1000
+	config_get mb_table dual mb_table 1001
+
+	cg_clear_nft_rules
+	cg_clear_policy_routes "$pc_table" "$mb_table"
+	cg_clear_dns_rules
+	rm -f /tmp/campusguard/active_mode
+}
+
+reload_service() {
+	stop
+	sleep 1
+	start
+}
+
+service_triggers() {
+	procd_add_reload_trigger "campusguard"
+}

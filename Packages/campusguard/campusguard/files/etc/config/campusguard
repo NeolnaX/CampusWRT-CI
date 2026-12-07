@@ -1,0 +1,77 @@
+config main 'main'
+	option enabled '1'
+	# Modes: single_pc | single_mb | dual_split
+	option mode 'single_pc'
+	# L3 Normalization
+	option ttl_enabled '1'
+	option ttl_value '128'
+	option tracert_passthrough '1'
+	option ipid_enabled '1'
+	option tcpts_strip '1'
+	option tcpwin_norm '1'
+	option ebpf_offload '1'
+	option dscp_zero '1'
+	option icmp_filter '1'
+	# L7 UA Rewriting & DPI Desync (via UARF: NeolnaX/ua2f-rs)
+	option ua_enabled '1'
+	# UA Mode: custom (use pc_ua/mb_ua templates) | f_fill (zero-fingerprint equal-length 'F' fill)
+	option ua_mode 'custom'
+	option uarf_queues '4'
+	option pc_ua 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
+	option mb_ua 'Mozilla/5.0 (Linux; Android 15; 24129PN74C) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36'
+	option desync_reorder '0'
+	option desync_inject '0'
+	option desync_inject_ttl '3'
+	option desync_ports '80,443'
+	# Protocol Leak Guards
+	option dns_hijack '1'
+	option dns_block_tcp53 '1'
+	option dns_filter_aaaa '1'
+	option dns_telemetry_block '1'
+	option ntp_hijack '1'
+	option block_quic '1'
+	option ipv6_guard '1'
+	# Safety for ARM HWNAT / Software Flow Offloading
+	option disable_flow_offload '1'
+	# DHCP Fingerprint: windows | android | none
+	option dhcp_fingerprint 'windows'
+	option pc_hostname ''
+	option mb_hostname 'Xiaomi-15'
+
+config dual 'dual'
+	option wan_pc_iface 'wan'
+	option wan_mb_iface 'wan_mb'
+	# Topology: auto | dual_nic | wifi_sta | macvlan
+	option topology 'auto'
+	option failover_policy 'fallback'
+	option wan_mb_device ''
+	option wan_mb_mac ''
+	option pc_ttl_threshold '64'
+	option pc_queue_start '10010'
+	option mb_queue_start '10020'
+	option pc_table '1000'
+	option mb_table '1001'
+	option pc_dhcp_profile 'windows'
+	option mb_dhcp_profile 'android'
+	# Use dnsmasq DHCP Option 60 / Hostname fingerprints before TTL heuristic
+	option dhcp_classify '1'
+
+# Per-client routing override, one-click ban, and KB/s rate cap:
+# config client
+# 	option enabled '1'
+# 	option comment 'MacBook-Pro'
+# 	option ip '192.168.10.50'
+# 	option mac ''
+# 	option route 'pc'        # auto | pc | mobile
+# 	option ban '0'           # 1 = drop WAN access
+# 	option dl_kbps '0'       # 0 = unlimited
+# 	option ul_kbps '0'       # 0 = unlimited
+
+config portal 'portal'
+	option enabled '0'
+	option check_url 'http://connect.rom.miui.com/generate_204'
+	option check_interval '60'
+	option login_url ''
+	option login_method 'GET'
+	option login_data ''
+	option custom_script ''

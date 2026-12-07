@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+# CampusWRT-CI ARM64 MediaTek Filogic (MT7981 / MT7986) Profile
+
+CONFIG_TARGET_mediatek=y
+CONFIG_TARGET_mediatek_filogic=y
+CONFIG_TARGET_MULTI_PROFILE=y
+CONFIG_TARGET_PER_DEVICE_ROOTFS=y
+
+# Common Filogic ARM64 Devices (customize or add your exact router)
+CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cmcc_rax3000m=y
+CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t=y
+CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_xiaomi_redmi-router-ax6000-ubootmod=y
+
+# Open-source MT7915/MT798x Wi-Fi + WPA3 + WISP Wireless Relay
+CONFIG_PACKAGE_wpad-openssl=y
+CONFIG_PACKAGE_kmod-mt7915e=y
+CONFIG_PACKAGE_kmod-mt7981-firmware=y
+CONFIG_PACKAGE_kmod-mt7986-firmware=y
+CONFIG_PACKAGE_luci-app-travelmate=y

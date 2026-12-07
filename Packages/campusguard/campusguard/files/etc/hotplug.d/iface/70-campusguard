@@ -1,0 +1,82 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Refresh CampusGuard dual-WAN policy routes & nftables whenever WAN changes state
+# without triggering a recursive uarf-core restart storm.
+
+[ "$ACTION" = "ifup" ] || [ "$ACTION" = "ifupdate" ] || exit 0
+
+enabled="$(uci -q get campusguard.main.enabled)"
+[ "$enabled" = "1" ] || exit 0
+
+mode="$(uci -q get campusguard.main.mode || echo single_pc)"
+wan_pc="$(uci -q get campusguard.dual.wan_pc_iface || echo wan)"
+wan_mb="$(uci -q get campusguard.dual.wan_mb_iface || echo wan_mb)"
+
+if [ "$INTERFACE" = "$wan_pc" ] || [ "$INTERFACE" = "$wan_mb" ]; then
+	lock /tmp/campusguard-hotplug.lock
+	trap 'lock -u /tmp/campusguard-hotplug.lock 2>/dev/null || true' EXIT
+
+	if [ "$mode" = "dual_split" ]; then
+		. /lib/campusguard/dual_wan.sh
+		pc_table="$(uci -q get campusguard.dual.pc_table || echo 1000)"
+		mb_table="$(uci -q get campusguard.dual.mb_table || echo 1001)"
+		failover_policy="$(uci -q get campusguard.dual.failover_policy || echo fallback)"
+		cg_refresh_policy_routes "$wan_pc" "$wan_mb" "$pc_table" "$mb_table" "$failover_policy"
+	fi
+
+	# Refresh nftables ruleset in-place with resolved WAN devices
+	. /lib/functions.sh
+	. /lib/campusguard/nft_rules.sh
+	config_load campusguard
+	config_get_bool ttl_enabled main ttl_enabled 1
+	config_get ttl_value main ttl_value 128
+	config_get_bool tracert main tracert_passthrough 1
+	config_get_bool dscp_zero main dscp_zero 1
+	config_get_bool icmp_filter main icmp_filter 1
+	config_get_bool dns_hijack main dns_hijack 1
+	config_get_bool dns_block_tcp53 main dns_block_tcp53 1
+	config_get_bool ntp_hijack main ntp_hijack 1
+	config_get_bool block_quic main block_quic 1
+	config_get_bool ipv6_guard main ipv6_guard 1
+	config_get_bool ua_enabled main ua_enabled 1
+	config_get_bool ipid_enabled main ipid_enabled 1
+	config_get_bool tcpts_strip main tcpts_strip 1
+	config_get_bool tcpwin_norm main tcpwin_norm 1
+	config_get_bool desync_reorder main desync_reorder 0
+	config_get_bool desync_inject main desync_inject 0
+	config_get uarf_queues main uarf_queues 4
+	config_get pc_ttl_thresh dual pc_ttl_threshold 64
+	config_get pc_q_start dual pc_queue_start 10010
+	config_get mb_q_start dual mb_queue_start 10020
+	config_get_bool dhcp_classify dual dhcp_classify 1
+
+	case "$uarf_queues" in ''|*[!0-9]*) uarf_queues=4 ;; esac
+	uarf_active=0
+	if [ -x /usr/bin/uarf-core ] && { [ "$ua_enabled" = "1" ] || [ "$ipid_enabled" = "1" ] || [ "$tcpts_strip" = "1" ] || [ "$tcpwin_norm" = "1" ] || [ "$desync_reorder" = "1" ] || [ "$desync_inject" = "1" ]; }; then
+		uarf_active=1
+	fi
+	pc_q_spec=""
+	mb_q_spec=""
+	single_end=""
+	if [ "$mode" = "dual_split" ]; then
+		pc_q_spec="${pc_q_start}-$((pc_q_start + 1))"
+		mb_q_spec="${mb_q_start}-$((mb_q_start + 1))"
+	else
+		single_end=$((pc_q_start + uarf_queues - 1))
+		[ "$single_end" -gt "$pc_q_start" ] && pc_q_spec="${pc_q_start}-${single_end}" || pc_q_spec="${pc_q_start}"
+		mb_q_spec="${mb_q_start}-$((mb_q_start + 1))"
+	fi
+
+	cg_apply_nft_rules \
+		"$mode" "$ttl_enabled" "$ttl_value" "$tracert" "$dscp_zero" "$icmp_filter" \
+		"$dns_hijack" "$dns_block_tcp53" "$ntp_hijack" "$block_quic" "$ipv6_guard" \
+		"$wan_pc" "$wan_mb" "$pc_ttl_thresh" "$ua_enabled" "$pc_q_spec" "$mb_q_spec" \
+		"$dhcp_classify" "$ipid_enabled" "$desync_inject" "$uarf_active"
+
+	# Only start/reload full service if uarf-core is not running yet (e.g. WAN came up late on boot)
+	if ! pidof uarf-core >/dev/null 2>&1; then
+		/etc/init.d/campusguard start >/dev/null 2>&1 &
+	fi
+
+	lock -u /tmp/campusguard-hotplug.lock
+fi

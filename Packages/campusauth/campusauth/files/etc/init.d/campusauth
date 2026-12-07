@@ -1,0 +1,130 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: MIT
+# CampusAuth Unified Procd Multi-Protocol Authentication Service
+
+USE_PROCD=1
+START=96
+STOP=10
+
+. /lib/functions.sh
+. /lib/campusauth/netsched.sh
+
+start_service() {
+	mkdir -p /tmp/campusauth
+	config_load campusauth
+
+	# Sync cron schedules first (intentionally NOT cleared in stop_service so auto-ifdown keeps morning auto-ifup)
+	ca_apply_schedules
+
+	local en_mh en_mh2 en_me en_dr en_at en_es en_wl en_wl2 en_pr en_wd en_ps en_py
+	config_get_bool en_mh mentohust enabled 0
+	config_get_bool en_mh2 mentohust enable_second 0
+	config_get_bool en_me minieap enabled 0
+	config_get_bool en_dr drcom enabled 0
+	config_get_bool en_at atclient enabled 0
+	config_get_bool en_es esurfing enabled 0
+	config_get_bool en_wl weblogin enabled 0
+	config_get_bool en_wl2 weblogin enable_second 0
+	config_get_bool en_pr portalrelay enabled 0
+	config_get_bool en_wd watchdog enabled 0
+	config_get_bool en_ps pppoe_srv enabled 0
+	config_get_bool en_py pppoe_relay enabled 0
+
+	if [ "$en_mh" = "1" ] && command -v mentohust >/dev/null 2>&1; then
+		procd_open_instance "mentohust1"
+		procd_set_param command /lib/campusauth/mentohust_runner.sh primary
+		procd_set_param respawn 3600 10 5
+		procd_close_instance
+
+		if [ "$en_mh2" = "1" ]; then
+			procd_open_instance "mentohust2"
+			procd_set_param command /lib/campusauth/mentohust_runner.sh secondary
+			procd_set_param respawn 3600 10 5
+			procd_close_instance
+		fi
+	fi
+
+	if [ "$en_me" = "1" ] && command -v minieap >/dev/null 2>&1; then
+		procd_open_instance "minieap"
+		procd_set_param command /lib/campusauth/minieap_runner.sh
+		procd_set_param respawn 3600 10 5
+		procd_close_instance
+	fi
+
+	if [ "$en_dr" = "1" ] && command -v dogcom >/dev/null 2>&1; then
+		procd_open_instance "drcom"
+		procd_set_param command /lib/campusauth/drcom_runner.sh
+		procd_set_param respawn 3600 10 5
+		procd_close_instance
+	fi
+
+	if [ "$en_at" = "1" ] && command -v atclient >/dev/null 2>&1; then
+		procd_open_instance "atclient"
+		procd_set_param command /lib/campusauth/atclient_runner.sh
+		procd_set_param respawn 3600 10 5
+		procd_close_instance
+	fi
+
+	if [ "$en_es" = "1" ]; then
+		procd_open_instance "esurfing"
+		procd_set_param command /lib/campusauth/esurfing_runner.sh
+		procd_set_param respawn 3600 10 5
+		procd_close_instance
+	fi
+
+	if [ "$en_wl" = "1" ]; then
+		procd_open_instance "weblogin"
+		procd_set_param command /lib/campusauth/weblogin_runner.sh primary
+		procd_set_param respawn 3600 10 5
+		procd_close_instance
+
+		if [ "$en_wl2" = "1" ]; then
+			procd_open_instance "weblogin2"
+			procd_set_param command /lib/campusauth/weblogin_runner.sh secondary
+			procd_set_param respawn 3600 10 5
+			procd_close_instance
+		fi
+	fi
+
+	if [ "$en_pr" = "1" ]; then
+		/lib/campusauth/portalrelay.sh start >/dev/null 2>&1 &
+	else
+		/lib/campusauth/portalrelay.sh stop >/dev/null 2>&1 || true
+	fi
+
+	if [ "$en_wd" = "1" ]; then
+		procd_open_instance "watchdog"
+		procd_set_param command /lib/campusauth/watchdog_runner.sh
+		procd_set_param respawn 3600 10 5
+		procd_close_instance
+	fi
+
+	if [ "$en_ps" = "1" ] && command -v pppoe-server >/dev/null 2>&1; then
+		procd_open_instance "pppoe_srv"
+		procd_set_param command /lib/campusauth/pppoe_tools.sh server
+		procd_set_param respawn 3600 10 5
+		procd_close_instance
+	fi
+
+	if [ "$en_py" = "1" ] && command -v pppoe-relay >/dev/null 2>&1; then
+		procd_open_instance "pppoe_relay"
+		procd_set_param command /lib/campusauth/pppoe_tools.sh relay
+		procd_set_param respawn 3600 10 5
+		procd_close_instance
+	fi
+}
+
+stop_service() {
+	killall mentohust minieap dogcom atclient pppoe-server pppoe-relay 2>/dev/null || true
+	/lib/campusauth/portalrelay.sh stop >/dev/null 2>&1 || true
+	rm -f /tmp/campusauth/8021x_ok
+}
+
+reload_service() {
+	stop
+	start
+}
+
+service_triggers() {
+	procd_add_reload_trigger "campusauth"
+}

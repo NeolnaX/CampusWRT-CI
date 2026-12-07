@@ -1,0 +1,162 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# CampusAuth Unified Control & Diagnostics CLI
+
+. /lib/functions.sh
+. /lib/functions/network.sh
+
+cmd="${1:-status}"
+shift 2>/dev/null || true
+
+apply_netkeeper() {
+	config_load campusauth
+	local enabled iface province custom_radius custom_prefix username password auth_proto wait_8021x
+	config_get_bool enabled netkeeper enabled 0
+	config_get iface netkeeper iface "wan"
+	config_get province netkeeper province "chongqing"
+	config_get custom_radius netkeeper custom_radius ""
+	config_get custom_prefix netkeeper custom_prefix ""
+	config_get username netkeeper username ""
+	config_get password netkeeper password ""
+	config_get auth_proto netkeeper auth_proto "auto"
+	config_get_bool wait_8021x netkeeper wait_8021x 0
+
+	if [ "$enabled" = "1" ]; then
+		uci set "network.${iface}.proto=netkeeper"
+		uci set "network.${iface}.username=${username}"
+		uci set "network.${iface}.password=${password}"
+		uci set "network.${iface}.nk_province=${province}"
+		uci set "network.${iface}.auth_proto=${auth_proto}"
+		uci set "network.${iface}.wait_8021x=${wait_8021x}"
+		if [ -n "$custom_radius" ]; then
+			uci set "network.${iface}.nk_radius=${custom_radius}"
+		else
+			uci -q delete "network.${iface}.nk_radius" || true
+		fi
+		if [ -n "$custom_prefix" ]; then
+			uci set "network.${iface}.nk_prefix=${custom_prefix}"
+		else
+			uci -q delete "network.${iface}.nk_prefix" || true
+		fi
+		uci commit network
+		ifup "$iface" >/dev/null 2>&1 &
+		echo '{"ok":true,"proto":"netkeeper"}'
+	else
+		echo '{"ok":true,"proto":"unchanged"}'
+	fi
+}
+
+status_json() {
+	local mh=0 me=0 dr=0 at=0 es=0 wl=0 pr=0 nk=0 wd=0 psrv=0 prel=0
+	pidof mentohust >/dev/null 2>&1 && mh=1
+	pidof minieap >/dev/null 2>&1 && me=1
+	pidof dogcom >/dev/null 2>&1 && dr=1
+	pidof atclient >/dev/null 2>&1 && at=1
+	ps | grep -q '[e]surfing_runner.sh' && es=1
+	ps | grep -q '[w]eblogin_runner.sh' && wl=1
+	ps | grep -q '[w]atchdog_runner.sh' && wd=1
+	pidof pppoe-server >/dev/null 2>&1 && psrv=1
+	pidof pppoe-relay >/dev/null 2>&1 && prel=1
+	[ -f /tmp/campusauth/portalrelay.state ] && pr=1
+	[ "$(uci -q get network.wan.proto)" = "netkeeper" ] && nk=1
+
+	local has_mh=0 has_me=0 has_dr=0 has_at=0 has_nk=0 has_pppoesrv=0 has_pppoerel=0
+	command -v mentohust >/dev/null 2>&1 && has_mh=1
+	command -v minieap >/dev/null 2>&1 && has_me=1
+	command -v dogcom >/dev/null 2>&1 && has_dr=1
+	command -v atclient >/dev/null 2>&1 && has_at=1
+	command -v campus-nk-pin >/dev/null 2>&1 && [ -n "$(ls /usr/lib/pppd/*/campus_netkeeper.so 2>/dev/null)" ] && has_nk=1
+	command -v pppoe-server >/dev/null 2>&1 && has_pppoesrv=1
+	command -v pppoe-relay >/dev/null 2>&1 && has_pppoerel=1
+
+	network_flush_cache
+	local wan_ip="" wan_proto=""
+	network_get_ipaddr wan_ip wan
+	wan_proto="$(uci -q get network.wan.proto || echo none)"
+
+	cat <<EOF
+{
+  "wan_ip": "${wan_ip:-none}",
+  "wan_proto": "${wan_proto}",
+  "running": {
+    "mentohust": ${mh},
+    "minieap": ${me},
+    "drcom": ${dr},
+    "atclient": ${at},
+    "esurfing": ${es},
+    "weblogin": ${wl},
+    "portalrelay": ${pr},
+    "netkeeper": ${nk},
+    "watchdog": ${wd},
+    "pppoe_server": ${psrv},
+    "pppoe_relay": ${prel}
+  },
+  "installed": {
+    "mentohust": ${has_mh},
+    "minieap": ${has_me},
+    "dogcom": ${has_dr},
+    "atclient": ${has_at},
+    "campus_netkeeper": ${has_nk},
+    "pppoe_server": ${has_pppoesrv},
+    "pppoe_relay": ${has_pppoerel}
+  }
+}
+EOF
+}
+
+case "$cmd" in
+	status)
+		status_json
+		;;
+	apply-netkeeper)
+		apply_netkeeper
+		;;
+	test-esurfing)
+		/lib/campusauth/esurfing_runner.sh --once
+		;;
+	test-weblogin)
+		/lib/campusauth/weblogin_runner.sh primary --once
+		;;
+	test-weblogin2)
+		/lib/campusauth/weblogin_runner.sh secondary --once
+		;;
+	portalrelay-start)
+		/lib/campusauth/portalrelay.sh start
+		;;
+	portalrelay-stop)
+		/lib/campusauth/portalrelay.sh stop
+		;;
+	apply-schedules)
+		. /lib/campusauth/netsched.sh
+		ca_apply_schedules
+		echo '{"ok":true}'
+		;;
+	auto-ifdown)
+		/usr/bin/campus-auto-ifdown
+		;;
+	auto-ifup)
+		/usr/bin/campus-auto-ifup
+		;;
+	log)
+		target="${1:-weblogin}"
+		case "$target" in
+			mentohust1)  f="/tmp/campusauth/mentohust-primary.log" ;;
+			mentohust2)  f="/tmp/campusauth/mentohust-secondary.log" ;;
+			minieap)     f="/tmp/campusauth/minieap.log" ;;
+			drcom)       f="/tmp/campusauth/dogcom.log" ;;
+			atclient)    f="/tmp/campusauth/atclient.log" ;;
+			esurfing)    f="/tmp/campusauth/esurfing.log" ;;
+			weblogin)    f="/tmp/campusauth/weblogin.log" ;;
+			weblogin2)   f="/tmp/campusauth/weblogin-secondary.log" ;;
+			portalrelay) f="/tmp/campusauth/portalrelay.log" ;;
+			watchdog)    f="/tmp/campusauth/watchdog.log" ;;
+			pppoe)       f="/tmp/campusauth/pppoe-server.log" ;;
+			*)           f="/tmp/campusauth/weblogin.log" ;;
+		esac
+		[ -f "$f" ] && tail -n 120 "$f" || echo "(empty log)"
+		;;
+	*)
+		echo "Usage: campusauth-ctl {status|apply-netkeeper|test-esurfing|test-weblogin|portalrelay-start|portalrelay-stop|apply-schedules|auto-ifdown|auto-ifup|log <name>}"
+		exit 1
+		;;
+esac

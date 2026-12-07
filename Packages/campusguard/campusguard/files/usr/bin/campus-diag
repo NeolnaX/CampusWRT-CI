@@ -1,0 +1,227 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# CampusGuard + CampusAuth Unified One-Click Diagnostics, Client Inventory & Repair CLI
+
+. /lib/functions.sh
+. /lib/functions/network.sh
+
+json_esc() {
+	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\r//g' -e 's/\t/ /g' | tr '\n' ' '
+}
+
+list_clients_json() {
+	local lan_dev
+	network_flush_cache
+	network_get_device lan_dev lan
+	[ -n "$lan_dev" ] || lan_dev="br-lan"
+
+	local tmp_ips="/tmp/campusguard/.diag_ips.$$"
+	mkdir -p /tmp/campusguard
+	: > "$tmp_ips"
+
+	[ -f /tmp/dhcp.leases ] && awk '{print $3}' /tmp/dhcp.leases >> "$tmp_ips"
+	[ -f /tmp/campusguard/dhcp_clients.tsv ] && awk -F '\t' '{print $1}' /tmp/campusguard/dhcp_clients.tsv >> "$tmp_ips"
+	ip -4 neigh show dev "$lan_dev" 2>/dev/null | awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $NF != "FAILED" {print $1}' >> "$tmp_ips"
+
+	printf '{"clients":['
+	local first=1
+	for ip in $(sort -u "$tmp_ips" | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$'); do
+		local mac="" host="" vendor="" cls="unknown" state="lease"
+		if [ -f /tmp/campusguard/dhcp_clients.tsv ]; then
+			local line
+			line="$(awk -F '\t' -v ip="$ip" '$1 == ip {print; exit}' /tmp/campusguard/dhcp_clients.tsv)"
+			if [ -n "$line" ]; then
+				mac="$(printf '%s' "$line" | awk -F '\t' '{print $2}')"
+				host="$(printf '%s' "$line" | awk -F '\t' '{print $3}')"
+				vendor="$(printf '%s' "$line" | awk -F '\t' '{print $4}')"
+				cls="$(printf '%s' "$line" | awk -F '\t' '{print $5}')"
+			fi
+		fi
+		if [ -f /tmp/dhcp.leases ]; then
+			local lline
+			lline="$(awk -v ip="$ip" '$3 == ip {print; exit}' /tmp/dhcp.leases)"
+			if [ -n "$lline" ]; then
+				[ -z "$mac" ] && mac="$(printf '%s' "$lline" | awk '{print $2}')"
+				[ -z "$host" ] && host="$(printf '%s' "$lline" | awk '{print $4}')"
+			fi
+		fi
+		local nline
+		nline="$(ip -4 neigh show dev "$lan_dev" to "$ip" 2>/dev/null | head -n 1)"
+		if [ -n "$nline" ]; then
+			[ -z "$mac" ] && mac="$(printf '%s' "$nline" | awk '{for(i=1;i<=NF;i++) if($i=="lladdr") print $(i+1)}')"
+			state="$(printf '%s' "$nline" | awk '{print $NF}')"
+		fi
+		[ "$host" = "*" ] && host=""
+		[ -z "$cls" ] && cls="unknown"
+
+		[ "$first" -eq 0 ] && printf ','
+		first=0
+		printf '{"ip":"%s","mac":"%s","hostname":"%s","vendor":"%s","detected":"%s","state":"%s"}' \
+			"$(json_esc "$ip")" "$(json_esc "$mac")" "$(json_esc "$host")" \
+			"$(json_esc "$vendor")" "$(json_esc "$cls")" "$(json_esc "$state")"
+	done
+	printf ']}\n'
+	rm -f "$tmp_ips"
+}
+
+run_diag_json() {
+	network_flush_cache
+	local wan_dev="" wan_ip="" wan_gw="" wan_proto="" wan_mb_dev="" wan_mb_ip=""
+	network_get_device wan_dev wan
+	network_get_ipaddr wan_ip wan
+	network_get_gateway wan_gw wan
+	wan_proto="$(uci -q get network.wan.proto || echo none)"
+	network_get_device wan_mb_dev wan_mb
+	network_get_ipaddr wan_mb_ip wan_mb
+
+	local cg_en cg_mode flow_sw flow_hw uarf_cnt nft_ok ebpf_jit
+	cg_en="$(uci -q get campusguard.main.enabled || echo 0)"
+	cg_mode="$(uci -q get campusguard.main.mode || echo single_pc)"
+	flow_sw="$(uci -q get firewall.@defaults[0].flow_offloading || echo 0)"
+	flow_hw="$(uci -q get firewall.@defaults[0].flow_offloading_hw || echo 0)"
+	uarf_cnt="$(pidof uarf-core 2>/dev/null | wc -w | awk '{print $1}')"
+	nft list table inet campusguard >/dev/null 2>&1 && nft_ok=1 || nft_ok=0
+	ebpf_jit="$(cat /proc/sys/net/core/bpf_jit_enable 2>/dev/null || echo 0)"
+
+	local step1_st="pass" step1_msg=""
+	if [ -n "$wan_ip" ]; then
+		step1_msg="WAN(${wan_dev:-none}, ${wan_proto}) IP=${wan_ip} GW=${wan_gw:-none}"
+		[ -n "$wan_mb_ip" ] && step1_msg="${step1_msg} | WAN_MB(${wan_mb_dev:-none}) IP=${wan_mb_ip}"
+	else
+		step1_st="fail"
+		step1_msg="WAN(${wan_dev:-none}, ${wan_proto}) 未获取到 IPv4 地址"
+	fi
+
+	local step2_st="pass" step2_msg=""
+	if [ "$cg_en" = "1" ] && [ "$nft_ok" = "1" ] && [ "$uarf_cnt" -ge 1 ]; then
+		step2_msg="mode=${cg_mode}, uarf-core=${uarf_cnt} 实例, nftables=OK, bpf_jit=${ebpf_jit}, flow_offload=${flow_sw}/${flow_hw}"
+	elif [ "$cg_en" != "1" ]; then
+		step2_st="warn"
+		step2_msg="CampusGuard 当前未启用"
+	else
+		step2_st="fail"
+		step2_msg="防检测核心异常 (nft=${nft_ok}, uarf-core=${uarf_cnt})"
+	fi
+
+	local dns_ok=0 ntp_ok=0 doh_ok=0
+	pidof dnsmasq >/dev/null 2>&1 && dns_ok=1
+	pidof ntpd >/dev/null 2>&1 && ntp_ok=1
+	pidof https-dns-proxy >/dev/null 2>&1 && doh_ok=1
+	local step3_st="pass"
+	[ "$dns_ok" = "0" ] && step3_st="fail"
+	local step3_msg="dnsmasq=${dns_ok}, sysntpd=${ntp_ok}, DoH(https-dns-proxy)=${doh_ok}, WAN_DHCP=$(uci -q get campusguard.main.dhcp_fingerprint || echo none)"
+
+	local auth_active=""
+	pidof mentohust >/dev/null 2>&1 && auth_active="${auth_active} mentohust"
+	pidof minieap >/dev/null 2>&1 && auth_active="${auth_active} minieap"
+	pidof dogcom >/dev/null 2>&1 && auth_active="${auth_active} dogcom"
+	pidof atclient >/dev/null 2>&1 && auth_active="${auth_active} atclient"
+	ps | grep -q '[e]surfing_runner.sh' && auth_active="${auth_active} esurfing"
+	ps | grep -q '[w]eblogin_runner.sh' && auth_active="${auth_active} weblogin"
+	ps | grep -q '[w]atchdog_runner.sh' && auth_active="${auth_active} watchdog"
+	pidof pppoe-server >/dev/null 2>&1 && auth_active="${auth_active} pppoe-server"
+	pidof pppoe-relay >/dev/null 2>&1 && auth_active="${auth_active} pppoe-relay"
+	[ "$wan_proto" = "netkeeper" ] && auth_active="${auth_active} netkeeper"
+	[ -f /tmp/campusauth/portalrelay.state ] && auth_active="${auth_active} portalrelay(ACTIVE)"
+	auth_active="$(printf '%s' "$auth_active" | sed 's/^ //')"
+	local step4_st="pass"
+	local step4_msg="运行中组件: ${auth_active:-无(纯DHCP/静态直连)}"
+
+	local step5_st="warn" step5_msg=""
+	local gw_ping=0
+	if [ -n "$wan_gw" ] && ping -c 1 -W 1 "$wan_gw" >/dev/null 2>&1; then
+		gw_ping=1
+	fi
+	local http_code
+	http_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://connect.rom.miui.com/generate_204 2>/dev/null || echo 000)"
+	if [ "$http_code" = "204" ] || [ "$http_code" = "200" ]; then
+		step5_st="pass"
+		step5_msg="网关连通=${gw_ping}, 外网 HTTP 探测=${http_code} (已通外网)"
+	elif [ "$gw_ping" = "1" ]; then
+		step5_st="warn"
+		step5_msg="网关可达(${wan_gw}), 外网探测=${http_code} (可能需要校园网认证或处于离线实验环境)"
+	else
+		step5_st="fail"
+		step5_msg="网关不可达(${wan_gw:-none}), 外网探测=${http_code}"
+	fi
+
+	local dhcp_pc=0 dhcp_mb=0 arp_cnt=0 eqos_en=0
+	if [ -f /tmp/campusguard/dhcp_clients.tsv ]; then
+		dhcp_pc="$(awk -F '\t' '$5=="pc"{c++} END{print c+0}' /tmp/campusguard/dhcp_clients.tsv)"
+		dhcp_mb="$(awk -F '\t' '$5=="mobile"{c++} END{print c+0}' /tmp/campusguard/dhcp_clients.tsv)"
+	fi
+	arp_cnt="$(ip neigh show nud permanent 2>/dev/null | wc -l | awk '{print $1}')"
+	eqos_en="$(uci -q get eqos.config.enabled || echo 0)"
+	local step6_st="pass"
+	local step6_msg="DHCP智能分类: PC=${dhcp_pc}, Mobile=${dhcp_mb} | 静态ARP=${arp_cnt} | EQoS限速=${eqos_en}"
+
+	local wifi_cnt=0 tm_ok=0 step7_st="pass" step7_msg=""
+	wifi_cnt="$(uci show wireless 2>/dev/null | grep -c '=wifi-device$' || true)"
+	command -v travelmate.sh >/dev/null 2>&1 && tm_ok=1
+	if [ "$wifi_cnt" -gt 0 ]; then
+		step7_msg="检测到 ${wifi_cnt} 张无线射频卡, Travelmate WISP=${tm_ok}"
+	else
+		step7_msg="无无线网卡 (x86 虚拟机 / 有线路由模式)"
+	fi
+
+	cat <<EOF
+{
+  "timestamp": "$(date '+%Y-%m-%d %H:%M:%S')",
+  "steps": [
+    {"id": "wan_link", "name": "WAN 接口与物理链路", "status": "${step1_st}", "detail": "$(json_esc "$step1_msg")"},
+    {"id": "antidetect_core", "name": "CampusGuard 防检测内核", "status": "${step2_st}", "detail": "$(json_esc "$step2_msg")"},
+    {"id": "dhcp_dns_ntp", "name": "DHCP 伪装 / DNS / DoH / NTP", "status": "${step3_st}", "detail": "$(json_esc "$step3_msg")"},
+    {"id": "campusauth_state", "name": "CampusAuth 校园网认证与托管服务", "status": "${step4_st}", "detail": "$(json_esc "$step4_msg")"},
+    {"id": "connectivity", "name": "网关与外网连通性", "status": "${step5_st}", "detail": "$(json_esc "$step5_msg")"},
+    {"id": "client_policy", "name": "终端指纹分类 / 静态 ARP / 限速", "status": "${step6_st}", "detail": "$(json_esc "$step6_msg")"},
+    {"id": "wireless_wisp", "name": "无线与 WISP 中继", "status": "${step7_st}", "detail": "$(json_esc "$step7_msg")"}
+  ]
+}
+EOF
+}
+
+do_repair() {
+	local act="$1"
+	case "$act" in
+		renew_wan)
+			ifdown wan >/dev/null 2>&1 || true
+			[ -n "$(uci -q get network.wan_mb)" ] && ifdown wan_mb >/dev/null 2>&1 || true
+			sleep 1
+			ifup wan >/dev/null 2>&1 &
+			[ -n "$(uci -q get network.wan_mb)" ] && ifup wan_mb >/dev/null 2>&1 &
+			echo '{"ok":true,"action":"renew_wan"}'
+			;;
+		restart_campusguard)
+			/etc/init.d/campusguard restart >/dev/null 2>&1
+			echo '{"ok":true,"action":"restart_campusguard"}'
+			;;
+		restart_campusauth)
+			/etc/init.d/campusauth restart >/dev/null 2>&1
+			echo '{"ok":true,"action":"restart_campusauth"}'
+			;;
+		auto_ifdown)
+			/usr/bin/campus-auto-ifdown >/dev/null 2>&1 &
+			echo '{"ok":true,"action":"auto_ifdown"}'
+			;;
+		auto_ifup)
+			/usr/bin/campus-auto-ifup >/dev/null 2>&1 &
+			echo '{"ok":true,"action":"auto_ifup"}'
+			;;
+		*)
+			echo '{"ok":false,"error":"unknown_action"}'
+			return 1
+			;;
+	esac
+}
+
+case "${1:---json}" in
+	--clients)
+		list_clients_json
+		;;
+	--repair)
+		do_repair "${2:-}"
+		;;
+	--json|*)
+		run_diag_json
+		;;
+esac

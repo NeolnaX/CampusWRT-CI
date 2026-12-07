@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Clean OpenWrt udhcpc DHCP release & renew helper (ported from GSWIFI renewip)
+
+. /lib/functions/network.sh
+
+iface="${1:-wan}"
+proto="$(uci -q get "network.${iface}.proto")"
+[ "$proto" = "dhcp" ] || exit 0
+
+network_flush_cache
+ifname=""
+network_get_device ifname "$iface"
+[ -n "$ifname" ] || ifname="$(uci -q get "network.${iface}.device")"
+[ -n "$ifname" ] || exit 0
+
+pid="$(cat "/var/run/udhcpc-${ifname}.pid" 2>/dev/null || true)"
+if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+	kill -USR2 "$pid" 2>/dev/null || true
+	sleep 1
+	kill -USR1 "$pid" 2>/dev/null || true
+else
+	ifup "$iface" >/dev/null 2>&1 || true
+fi

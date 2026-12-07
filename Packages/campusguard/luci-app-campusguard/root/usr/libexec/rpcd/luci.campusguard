@@ -1,0 +1,97 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# rpcd ubus backend for luci-app-campusguard
+
+case "$1" in
+	list)
+		echo '{"status":{},"capture":{"seconds":5},"reload":{},"diag":{},"clients":{},"repair":{"action":"restart_campusguard"},"apply_wizard":{"mode":"single_pc","auth":"none","username":"","password":"","province":"chongqing","esurfing_profile":"hubei_mac"}}'
+		;;
+	call)
+		case "$2" in
+			status)
+				/usr/bin/campusguard-verify --json
+				;;
+			capture)
+				read -r input
+				secs="$(printf '%s' "$input" | jsonfilter -e '@.seconds' 2>/dev/null || echo 5)"
+				case "$secs" in
+					''|*[!0-9]*) secs=5 ;;
+				esac
+				[ "$secs" -gt 15 ] && secs=15
+				/usr/bin/campusguard-verify --json --capture "$secs"
+				;;
+			reload)
+				/etc/init.d/campusguard reload >/dev/null 2>&1
+				echo '{"ok":true}'
+				;;
+			diag)
+				/usr/bin/campus-diag --json
+				;;
+			clients)
+				/usr/bin/campus-diag --clients
+				;;
+			repair)
+				read -r input
+				act="$(printf '%s' "$input" | jsonfilter -e '@.action' 2>/dev/null || echo '')"
+				/usr/bin/campus-diag --repair "$act"
+				;;
+			apply_wizard)
+				read -r input
+				w_mode="$(printf '%s' "$input" | jsonfilter -e '@.mode' 2>/dev/null || echo single_pc)"
+				w_auth="$(printf '%s' "$input" | jsonfilter -e '@.auth' 2>/dev/null || echo none)"
+				w_user="$(printf '%s' "$input" | jsonfilter -e '@.username' 2>/dev/null || echo '')"
+				w_pass="$(printf '%s' "$input" | jsonfilter -e '@.password' 2>/dev/null || echo '')"
+				w_prov="$(printf '%s' "$input" | jsonfilter -e '@.province' 2>/dev/null || echo chongqing)"
+				w_es="$(printf '%s' "$input" | jsonfilter -e '@.esurfing_profile' 2>/dev/null || echo hubei_mac)"
+
+				case "$w_mode" in
+					single_pc|single_mb|dual_split) ;;
+					*) w_mode="single_pc" ;;
+				esac
+				uci set campusguard.main.enabled='1'
+				uci set "campusguard.main.mode=${w_mode}"
+				if [ "$w_mode" = "single_mb" ]; then
+					uci set campusguard.main.ttl_value='64'
+					uci set campusguard.main.dhcp_fingerprint='android'
+				else
+					uci set campusguard.main.ttl_value='128'
+					uci set campusguard.main.dhcp_fingerprint='windows'
+				fi
+				uci commit campusguard
+
+				# Reset CampusAuth dialer toggles before enabling selected preset
+				for sec in mentohust minieap drcom atclient esurfing weblogin netkeeper; do
+					uci -q set "campusauth.${sec}.enabled=0" || true
+				done
+				case "$w_auth" in
+					mentohust|minieap|drcom|atclient|weblogin)
+						uci set "campusauth.${w_auth}.enabled=1"
+						[ -n "$w_user" ] && uci set "campusauth.${w_auth}.username=${w_user}"
+						[ -n "$w_pass" ] && uci set "campusauth.${w_auth}.password=${w_pass}"
+						;;
+					esurfing)
+						uci set campusauth.esurfing.enabled='1'
+						uci set "campusauth.esurfing.profile=${w_es}"
+						[ -n "$w_user" ] && uci set "campusauth.esurfing.username=${w_user}"
+						[ -n "$w_pass" ] && uci set "campusauth.esurfing.password=${w_pass}"
+						;;
+					netkeeper)
+						uci set campusauth.netkeeper.enabled='1'
+						uci set "campusauth.netkeeper.province=${w_prov}"
+						[ -n "$w_user" ] && uci set "campusauth.netkeeper.username=${w_user}"
+						[ -n "$w_pass" ] && uci set "campusauth.netkeeper.password=${w_pass}"
+						;;
+				esac
+				uci commit campusauth
+
+				/etc/init.d/campusguard reload >/dev/null 2>&1 &
+				if [ "$w_auth" = "netkeeper" ]; then
+					/usr/bin/campusauth-ctl apply-netkeeper >/dev/null 2>&1 &
+				else
+					/etc/init.d/campusauth reload >/dev/null 2>&1 &
+				fi
+				printf '{"ok":true,"mode":"%s","auth":"%s"}\n' "$w_mode" "$w_auth"
+				;;
+		esac
+		;;
+esac

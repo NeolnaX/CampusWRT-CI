@@ -1,0 +1,45 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# AnLang / AnTeng BAS (ATClient UDP 3848/3850) Runner
+
+. /lib/functions.sh
+. /lib/functions/network.sh
+
+mkdir -p /tmp/campusauth
+LOG="/tmp/campusauth/atclient.log"
+
+log_msg() {
+	printf '%s [atclient] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG"
+}
+
+config_load campusauth
+config_get iface atclient iface "wan"
+config_get username atclient username ""
+config_get password atclient password ""
+config_get server_ip atclient server_ip ""
+config_get service_type atclient service_type ""
+config_get_bool auto_reconnect atclient auto_reconnect 1
+
+[ -n "$username" ] || { log_msg "ERROR: username is empty"; exit 1; }
+
+while true; do
+	network_flush_cache
+	wanip=""
+	wandev=""
+	network_get_ipaddr wanip "$iface"
+	network_get_device wandev "$iface"
+	if [ -z "$wanip" ] || [ -z "$wandev" ]; then
+		log_msg "Waiting for ${iface} IPv4 & device..."
+		sleep 2
+		continue
+	fi
+
+	log_msg "Starting atclient on ${wandev} (ip=${wanip}, server=${server_ip:-auto}, service=${service_type:-auto})"
+	atclient -u "$username" -p "$password" -d "$wandev" \
+		${server_ip:+-i "$server_ip"} \
+		${service_type:+-s "$service_type"} >> "$LOG" 2>&1 || true
+
+	[ "$auto_reconnect" = "1" ] || break
+	log_msg "atclient exited; retrying in 5s..."
+	sleep 5
+done

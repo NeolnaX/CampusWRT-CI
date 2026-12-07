@@ -1,0 +1,17 @@
+{
+  "luci-app-campusguard": {
+    "description": "Grant UCI and ubus RPC access for CampusGuard",
+    "read": {
+      "uci": [ "campusguard", "campusauth", "network", "firewall", "dhcp" ],
+      "ubus": {
+        "luci.campusguard": [ "status", "capture", "diag", "clients" ]
+      }
+    },
+    "write": {
+      "uci": [ "campusguard", "campusauth" ],
+      "ubus": {
+        "luci.campusguard": [ "reload", "repair", "apply_wizard" ]
+      }
+    }
+  }
+}

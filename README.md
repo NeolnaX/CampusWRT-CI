@@ -1,0 +1,49 @@
+# CampusWRT-CI
+
+Clean-room, open-source, multi-architecture (**x86_64 VM + ARM64 Routers**) cloud-compiled OpenWrt/ImmortalWrt firmware project modeled on the [`VIKINGYFY/OpenWRT-CI`](https://github.com/VIKINGYFY/OpenWRT-CI) workflow paradigm.
+
+## Highlights
+
+- **Cross-Architecture by Design (`x86_64` + `ARM64`)**:
+  - Core orchestration package `campusguard` and modern client-side JS UI `luci-app-campusguard` are pure `PKGARCH:=all` (zero Lua bytecode, zero out-of-tree `.ko` modules).
+  - Full-source CI builds enable `CONFIG_KERNEL_BPF_SYSCALL=y` + `kmod-sched-bpf` uniformly across `x86_64`, `MEDIATEK` (MT7981/MT7986), `QUALCOMMAX` (IPQ60xx/IPQ807x), and `ROCKCHIP` (RK3328/RK3568/RK3588).
+- **Modern Rust + Aya eBPF TCX + `nftables` Anti-Detection Stack**:
+  - **L3/L7 Rewriting & DPI Desync (`NeolnaX/ua2f-rs` — UARF)**: Zero-proxy Rust multi-core NFQUEUE streaming HTTP DFA (`uarf-core`, ~2–3 MiB RSS) + Aya eBPF TCX kernel fast-path (`uarf-ebpf`) for IPID=0 (RFC 6864 DF=1 safe), TCP SYN Timestamp stripping, TCP SYN Window normalization, equal-length `'F'` or custom-template in-place UA rewriting, and DPI Desync (first-packet TCP split reorder + low-TTL bad-checksum fake injection).
+  - **Dual-Terminal Mode (`dual_split`)**: Early `nftables` `PREROUTING` 3-tier classification (manual per-client override -> native `dnsmasq` DHCP Option 60 / Hostname classifier so macOS/Linux TTL=64 laptops accurately route via PC WAN -> TTL `<=64` Mobile vs `>64` PC fallback) with upper 4-bit `ct mark` policy routing (`1000` / `1001`) coexisting cleanly with UARF's lower 8-bit HTTP classification (`43`/`44`) across dual NFQUEUE pools (`10010-10011` PC / `10020-10021` Mobile).
+  - **Per-Client Governance (`clients.js` + `arpbind` + `eqos`)**: Live LAN client inventory with one-click PC/Mobile exit override, one-click WAN ban (`@banned_ips`/`@banned_macs`), `nftables` per-IP KB/s caps, `luci-app-eqos` (`tc htb + ifb`, patched for `clsact`/eBPF coexistence on `br-lan`), and `luci-app-arpbind` permanent ARP bindings.
+  - **One-Click Diagnostics & Quick Wizard (`campus-diag` + `diag.js`)**: 3-step beginner setup wizard plus 7-subsystem full-chain diagnostics with one-click repair actions (`renew_wan`, `restart_campusguard`, `restart_campusauth`, `auto_ifdown`, `auto_ifup`).
+  - **WAN Topology Adapter & ARM64 WISP**: Automatically uses dual independent vNICs on x86 VMs or persistent-MAC `macvlan` on single-WAN ARM routers, plus `luci-app-travelmate` on ARM64 Wi-Fi profiles (`MEDIATEK-WIFI-YES`, `QUALCOMMAX-WIFI-YES`).
+  - **Native DHCP Fingerprint Spoofing**: Windows (`MSFT 5.0` / `LAPTOP-*` / Win Option 55) & Android (`android-dhcp-16` / `Xiaomi-15` / Android Option 55) using stock OpenWrt `netifd` UCI options (no `dhcp.sh` patching).
+  - **Protocol Leak Guards**: DNS hijack (`udp/53`), TCP/53 & DoT/853 reject, DNS telemetry blocklist & `filter_aaaa`, DoH (`https-dns-proxy`), NTP hijack (`udp/123` + local `sysntpd`), QUIC (`udp/443`) block, IPv6 leak guard, DSCP zeroing, and automatic ARM HWNAT/Flow Offloading safety.
+  - **Unified CampusAuth Suite (`Packages/campusauth/`, `PKGARCH:=all` + native C plugins)**:
+    - **Ruijie / H3C 802.1X**: `mentohust` (with dual-config primary+secondary cascade & `renewip` DHCP renewal) + `minieap` (Ruijie V3/V4 & H3C).
+    - **Dr.COM**: `dogcom` (DHCP & PPPoE modes with online `dogcom.conf` editor).
+    - **AnLang / AnTeng BAS**: `atclient` (UDP 3848/3850 heartbeat & auth).
+    - **China Telecom ESurfing (`adial_yn` / `hubei_web`)**: Clean-room WISPr XML Portal engine (`hubei_mac` `!^B6EA`, `hubei_android` `!^Mswx0`, `yunnan_web` `!^Adcm0`, `yunnan_pppoe`, `yunnan_dhcp_pppoe` with `campus-switch-dhcp`/`campus-switch-pppoe`, `generic_wispr`).
+    - **NetKeeper / ShanXun / YiXun (`campus-netkeeper`)**: Native `pppd 2.5+` plugin (`campus_netkeeper.so`) + `campus-nk-pin` CLI + `netifd` `netkeeper` protocol covering 15 provincial PIN algorithms & 802.1X+PPPoE cascade (zero `pppd` source patching).
+    - **Pluggable WebLogin Engine**: 7 built-in campus portal presets (Dr.COM, Ruijie ePortal, Srun3K/4K, iNode, CityHotspot, generic POST/GET) + custom shell script hook + `{{USER}}`/`{{PASS}}`/`{{WAN_IP}}`/`{{WAN_MAC}}` template expansion.
+    - **PortalRelay**: Timed per-client `nftables` bypass or temporary full-LAN pause for captive-portal login with automatic CampusGuard restoration.
+    - **Ops & PPPoE Tools (`ops.js`)**: Cron-managed scheduled disconnect/reconnect (`campus-auto-ifdown` / `campus-auto-ifup`), unified multi-protocol outer-network Watchdog, and LuCI-managed `rp-pppoe-server`, `rp-pppoe-relay`, `ppp-mod-pptp`, `xl2tpd`.
+  - **Network & Ops**: `luci-app-homeproxy` (`sing-box` for optional user-supplied L2/game node), `luci-app-sqm` (CAKE), `luci-app-eqos`, `luci-app-arpbind`, `luci-app-nlbwmon`, `luci-app-upnp`, `luci-app-autoreboot`, and live `campusguard-verify` WAN verifier.
+- **Security Hardened**: Strict `wan -> lan` REJECT, `syn_flood=1`, SSH & Failsafe preserved, runtime state strictly in `/tmp` (zero ARM Flash wear).
+
+## Repository Layout
+
+- `.github/workflows/`: `X86-BUILD.yml`, `ARM-ALL.yml`, reusable `WRT-CORE.yml`
+- `Config/`: `GENERAL.txt`, `X86.txt`, `MEDIATEK-WIFI-YES.txt`, `QUALCOMMAX-WIFI-YES.txt`, `ROCKCHIP.txt`
+- `Scripts/`: `Packages.sh`, `Handles.sh`, `Settings.sh`, `local-build.sh`, `test-x86-vm.sh` (38-assertion KVM E2E suite)
+- `Packages/campusguard/`: `campusguard` + `luci-app-campusguard`
+- `Packages/campusauth/`: `campusauth` + `luci-app-campusauth` + `campus-netkeeper`
+
+## Local / Build-Server Quickstart
+
+```bash
+# Build x86_64 VM firmware (.img.gz + .qcow2 + .vmdk)
+WRT_CONFIG=X86 ./Scripts/local-build.sh
+
+# Build ARM64 MediaTek Filogic firmware (includes Wi-Fi + travelmate WISP)
+WRT_CONFIG=MEDIATEK-WIFI-YES ./Scripts/local-build.sh
+
+# Run end-to-end QEMU/KVM automated verification suite (38 assertions, requires root/KVM)
+sudo ./Scripts/test-x86-vm.sh ./dist/X86/*squashfs-combined*.img.gz
+```

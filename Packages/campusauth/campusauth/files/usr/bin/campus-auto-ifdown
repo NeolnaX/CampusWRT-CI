@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Scheduled / Manual Campus Network Graceful Disconnect (auto_ifdown equivalent)
+
+mkdir -p /tmp/campusauth
+LOG="/tmp/campusauth/watchdog.log"
+
+log_msg() {
+	printf '%s [auto-ifdown] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG"
+}
+
+log_msg "Stopping campusauth dialers and bringing down WAN interfaces"
+/etc/init.d/campusauth stop >/dev/null 2>&1 || true
+
+for iface in wan_mb wan2 wwan wan; do
+	if uci -q get "network.${iface}" >/dev/null 2>&1; then
+		ifdown "$iface" >/dev/null 2>&1 || true
+	fi
+done
+
+log_msg "Completed scheduled/manual WAN disconnect"
+exit 0

@@ -1,0 +1,166 @@
+# SPDX-License-Identifier: MIT
+# CampusAuth Unified Campus Network Authentication Configuration
+
+# 1. MentoHUST (Ruijie / Saier / Dual-Cascade 802.1X)
+config mentohust 'mentohust'
+	option enabled '0'
+	option username ''
+	option password ''
+	option iface 'wan'
+	option ip '0.0.0.0'
+	option mask '0.0.0.0'
+	option gateway '0.0.0.0'
+	option dns '0.0.0.0'
+	option ping_host '0.0.0.0'
+	option timeout '8'
+	option echo_interval '30'
+	option restart_wait '15'
+	option max_fail '0'
+	option start_mode '0'
+	option dhcp_mode '0'
+	option version '0.00'
+	option data_dir '/etc/mentohust/'
+	option auto_reauth '1'
+	# Secondary cascade 802.1X (config2, waits for config1)
+	option enable_second '0'
+	option username2 ''
+	option password2 ''
+	option iface2 'wan_mb'
+	option start_mode2 '0'
+	option dhcp_mode2 '0'
+
+# 2. MiniEAP (Modern Extensible 802.1X: Ruijie V3/V4 + Standard/H3C)
+config minieap 'minieap'
+	option enabled '0'
+	option username ''
+	option password ''
+	option iface 'wan'
+	option module 'rjv3'
+	option max_fail '3'
+	option max_retries '3'
+	option heartbeat '60'
+	option stage_timeout '5'
+	option dhcp_type '1'
+	option extra_args ''
+
+# 3. Dr.COM (DogCom DHCP & PPPoE)
+config drcom 'drcom'
+	option enabled '0'
+	option mode 'dhcp'
+	option iface 'wan'
+	option username ''
+	option password ''
+	option conf_file '/etc/campusauth/dogcom.conf'
+
+# 4. AnLang / AnTeng BAS (ATClient UDP 3848/3850)
+config atclient 'atclient'
+	option enabled '0'
+	option iface 'wan'
+	option username ''
+	option password ''
+	option server_ip ''
+	option service_type ''
+	option auto_reconnect '1'
+
+# 5. China Telecom ESurfing (Yunnan adial_yn & Hubei FeiYoung WISPr/PPPoE)
+config esurfing 'esurfing'
+	option enabled '0'
+	# Profile: hubei_mac | hubei_android | yunnan_web | yunnan_pppoe | generic_wispr
+	option profile 'hubei_mac'
+	option iface 'wan'
+	option username ''
+	option password ''
+	option probe_url 'http://www.baidu.com/'
+	option check_interval '60'
+	option auto_reconnect '1'
+
+# 6. Pluggable Campus WebLogin (Open-Source Multi-Template + Custom Script)
+config weblogin 'weblogin'
+	option enabled '0'
+	# Preset: generic_get | generic_post | drcom_web | ruijie_eportal | srun | wispr | custom_script
+	option preset 'generic_get'
+	option iface 'wan'
+	option username ''
+	option password ''
+	option login_url ''
+	option post_data ''
+	option user_agent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
+	option extra_headers ''
+	option check_url 'http://connect.rom.miui.com/generate_204'
+	option check_interval '60'
+	option custom_script '/etc/campusauth/weblogin-custom.sh'
+	# Dual-WAN Secondary WebLogin (e.g. Campus Wi-Fi wwan / wan_mb with Android Mobile UA)
+	# Leave username2/password2/login_url2 empty to inherit primary credentials on 1-account 2-device campuses
+	option enable_second '0'
+	option iface2 'wan_mb'
+	option username2 ''
+	option password2 ''
+	option login_url2 ''
+	option post_data2 ''
+	option user_agent2 'Mozilla/5.0 (Linux; Android 15; 24129PN74C) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36'
+
+# 7. PortalRelay (Timed Captive-Portal Bypass Assist)
+config portalrelay 'portalrelay'
+	option enabled '0'
+	option client_ip ''
+	option duration '300'
+
+# 8. NetKeeper / ShanXun Multi-Province PPPoE Helper
+config netkeeper 'netkeeper'
+	option enabled '0'
+	option iface 'wan'
+	option province 'chongqing'
+	option custom_radius ''
+	option custom_prefix ''
+	option username ''
+	option password ''
+	option auth_proto 'auto'
+	option wait_8021x '0'
+
+# 9. Unified Outer-Network Watchdog (Auto Reconnect / Re-Auth on Outage)
+config watchdog 'watchdog'
+	option enabled '0'
+	option targets '223.5.5.5 119.29.29.29'
+	option check_url ''
+	option interval '30'
+	option max_fail '3'
+	# Action: reauth | ifup_reauth | reboot
+	option action 'ifup_reauth'
+
+# 10. Scheduled Network Off/On & Reboot (Cron Managed)
+config schedule 'sched_off'
+	option enabled '0'
+	option comment '夜间自动断网下线'
+	option action 'ifdown'
+	option week '*'
+	option hour '23'
+	option minute '30'
+
+config schedule 'sched_on'
+	option enabled '0'
+	option comment '次日自动上线重拨'
+	option action 'ifup'
+	option week '*'
+	option hour '6'
+	option minute '30'
+
+# 11. Managed PPPoE Server & PPPoE Relay
+config pppoe_srv 'pppoe_srv'
+	option enabled '0'
+	option interface 'lan'
+	option ac_name 'CampusWRT'
+	option service_name ''
+	option local_ip '10.99.0.1'
+	option remote_ip '10.99.0.10'
+	option max_sessions '32'
+	option dns1 '223.5.5.5'
+	option dns2 '119.29.29.29'
+	option pap_user ''
+	option pap_pass ''
+
+config pppoe_relay 'pppoe_relay'
+	option enabled '0'
+	option server_iface 'wan'
+	option client_iface 'lan'
+	option max_sessions '64'
+	option timeout '60'

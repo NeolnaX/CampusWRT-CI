@@ -14,6 +14,7 @@ on:
         type: choice
         options:
           - MEDIATEK-WIFI-YES
+          - MEDIATEK-WIFI-NO
           - IPQ60XX-WIFI-YES
           - IPQ60XX-WIFI-NO
           - IPQ807X-WIFI-YES

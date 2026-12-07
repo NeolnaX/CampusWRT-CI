@@ -221,7 +221,7 @@ jobs:
               fi
             fi
 
-            find ./bin/targets/ -type f \( -name '*.img.gz' -o -name '*.img' -o -name '*.qcow2' -o -name '*.vmdk' -o -name '*.bin' -o -name '*.ubi' -o -name '*.itb' -o -name '*.tar' -o -name '*.manifest' \) -exec cp -f {} ./upload/ \;
+            find ./bin/targets/ -type f \( -name '*.img.gz' -o -name '*.img' -o -name '*.qcow2' -o -name '*.vmdk' -o -name '*.bin' -o -name '*.ubi' -o -name '*.itb' -o -name '*.fip' -o -name '*.trx' -o -name '*.tar' -o -name '*.manifest' \) -exec cp -f {} ./upload/ \;
             (cd ./upload && rm -f sha256sums.txt && sha256sum * > sha256sums.txt)
           fi
 

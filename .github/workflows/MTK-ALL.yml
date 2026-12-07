@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: MIT
+# CampusWRT-CI MediaTek Filogic (MT7981 / MT7986 / MT7987 / MT7988) Matrix Cloud Build
+
+name: MTK-ALL
+
+on:
+  schedule:
+    - cron: '30 22 * * 0'
+  workflow_dispatch:
+    inputs:
+      PACKAGE:
+        description: 'Extra Kconfig lines (separated by \n)'
+        required: false
+        type: string
+      TEST:
+        description: 'Generate .config only (dry run)'
+        default: false
+        required: false
+        type: boolean
+
+permissions: write-all
+
+jobs:
+  mtk:
+    name: ${{matrix.CONFIG}}
+    strategy:
+      fail-fast: false
+      matrix:
+        CONFIG: [MEDIATEK-WIFI-YES, MEDIATEK-WIFI-NO]
+
+    uses: ./.github/workflows/WRT-CORE.yml
+    with:
+      WRT_CONFIG: ${{matrix.CONFIG}}
+      WRT_THEME: vantage
+      WRT_NAME: CampusWRT
+      WRT_SSID: CampusWRT
+      WRT_WORD: 12345678
+      WRT_IP: 192.168.100.1
+      WRT_REPO: https://github.com/VIKINGYFY/immortalwrt.git
+      WRT_BRANCH: owrt
+      WRT_SOURCE: VIKINGYFY/immortalwrt
+      WRT_PACKAGE: ${{inputs.PACKAGE}}
+      WRT_TEST: ${{inputs.TEST || false}}

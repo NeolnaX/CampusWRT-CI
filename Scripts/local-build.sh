@@ -83,7 +83,7 @@ mkdir -p "$OUT_DIR"
 rm -f "$OUT_DIR"/*
 
 # Copy target images and manifests
-find ./bin/targets/ -type f \( -name '*.img.gz' -o -name '*.qcow2' -o -name '*.vmdk' -o -name '*.bin' -o -name '*.itb' -o -name '*.manifest' \) -exec cp -f {} "$OUT_DIR/" \;
+find ./bin/targets/ -type f \( -name '*.img.gz' -o -name '*.img' -o -name '*.qcow2' -o -name '*.vmdk' -o -name '*.bin' -o -name '*.ubi' -o -name '*.itb' -o -name '*.fip' -o -name '*.trx' -o -name '*.tar' -o -name '*.manifest' \) -exec cp -f {} "$OUT_DIR/" \;
 
 # Ensure qcow2 & vmdk are present for x86_64 VM builds
 if [[ "${WRT_CONFIG^^}" == X86* ]]; then

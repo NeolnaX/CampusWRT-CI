@@ -10,8 +10,8 @@ CONFIG_FEED_pon_userspace=n
 CONFIG_TARGET_ROOTFS_INITRAMFS=n
 
 # === Kernel eBPF + Netfilter + Dual-WAN Core ===
-CONFIG_KERNEL_BPF_SYSCALL=y
-CONFIG_KERNEL_BPF_EVENTS=y
+# Note: CONFIG_BPF_SYSCALL=y is already enabled in upstream target/linux/generic/config-6.18.
+# Do NOT enable CONFIG_KERNEL_BPF_EVENTS (pulls in KPROBES/PERF_EVENTS, overflowing 6MB IPQ807X kernels).
 CONFIG_PACKAGE_kmod-sched-core=y
 CONFIG_PACKAGE_kmod-sched-bpf=y
 CONFIG_PACKAGE_kmod-macvlan=y

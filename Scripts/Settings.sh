@@ -7,7 +7,7 @@ set -euo pipefail
 CI_ROOT="${GITHUB_WORKSPACE:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
 WRT_IP="${WRT_IP:-192.168.100.1}"
 WRT_NAME="${WRT_NAME:-CampusWRT}"
-WRT_THEME="${WRT_THEME:-bootstrap}"
+WRT_THEME="${WRT_THEME:-vantage}"
 WRT_SSID="${WRT_SSID:-CampusWRT}"
 WRT_WORD="${WRT_WORD:-12345678}"
 WRT_MARK="${WRT_MARK:-CampusWRT}"
@@ -20,7 +20,12 @@ find ./feeds/luci/collections/ -type f -name "Makefile" -exec sed -i "/attendeds
 if [ "$WRT_THEME" != "bootstrap" ]; then
 	find ./feeds/luci/collections/ -type f -name "Makefile" -exec sed -i "s/luci-theme-bootstrap/luci-theme-$WRT_THEME/g" {} + 2>/dev/null || true
 	echo "CONFIG_PACKAGE_luci-theme-$WRT_THEME=y" >> ./.config
+	echo "CONFIG_PACKAGE_luci-app-$WRT_THEME=y" >> ./.config
+	echo "CONFIG_PACKAGE_luci-app-$WRT_THEME-config=y" >> ./.config
 fi
+
+# Update LuCI flash/reset default IP hint
+find ./feeds/luci/modules/luci-mod-system/ -type f -name "flash.js" -exec sed -i "s/192\.168\.[0-9]*\.[0-9]*/$WRT_IP/g" {} + 2>/dev/null || true
 
 # Update LuCI status build tag
 find ./feeds/luci/modules/luci-mod-status/ -type f -name "10_system.js" \

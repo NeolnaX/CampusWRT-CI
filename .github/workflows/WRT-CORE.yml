@@ -203,7 +203,7 @@ jobs:
           cp -f ./.config "./upload/Config-${WRT_CONFIG}-${WRT_DATE}.txt"
           if [[ "$WRT_TEST" != 'true' ]]; then
             echo "WRT_KVER=$(find ./bin/targets/ -type f -name '*.manifest' -exec grep -oP '^kernel - \K[\d\.]+' {} \; | head -n1)" >> "$GITHUB_ENV"
-            echo "WRT_LIST=$(find ./bin/targets/ -type f -name '*.manifest' -exec grep -oP '^(luci-app-|uarf|campusguard|campusauth|campus-netkeeper)[^ ]*' {} \; | sort -u | tr '\n' ' ')" >> "$GITHUB_ENV"
+            echo "WRT_LIST=$(find ./bin/targets/ -type f -name '*.manifest' -exec grep -oP '^(luci-theme-|luci-app-|uarf|campusguard|campusauth|campus-netkeeper)[^ ]*' {} \; | sort -u | tr '\n' ' ')" >> "$GITHUB_ENV"
 
             # Ensure qcow2 & vmdk are always generated for x86 if missing
             if [[ "$WRT_TARGET" == "x86" ]]; then
@@ -242,5 +242,6 @@ jobs:
             ## CampusWRT (${{env.WRT_CONFIG}})
             - **Upstream**: `${{env.WRT_REPO}}` (`${{env.WRT_BRANCH}}` @ `${{env.WRT_HASH}}`)
             - **Kernel**: `${{env.WRT_KVER}}`
+            - **Default Theme**: `${{env.WRT_THEME}}`
             - **Default LAN IP**: `${{env.WRT_IP}}` (SSH & LuCI enabled, root password unset)
             - **Included Core Apps**: `${{env.WRT_LIST}}`

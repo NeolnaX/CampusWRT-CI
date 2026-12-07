@@ -39,7 +39,7 @@ jobs:
     uses: ./.github/workflows/WRT-CORE.yml
     with:
       WRT_CONFIG: ${{inputs.TARGET_CONFIG || 'MEDIATEK-WIFI-YES'}}
-      WRT_THEME: bootstrap
+      WRT_THEME: vantage
       WRT_NAME: CampusWRT
       WRT_SSID: CampusWRT
       WRT_WORD: 12345678

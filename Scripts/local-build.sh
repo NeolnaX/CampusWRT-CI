@@ -11,7 +11,7 @@ WRT_CONFIG="${WRT_CONFIG:-X86}"
 WRT_DIR="${WRT_DIR:-$HOME/campuswrt-build/wrt}"
 WRT_REPO="${WRT_REPO:-https://github.com/VIKINGYFY/immortalwrt.git}"
 WRT_BRANCH="${WRT_BRANCH:-owrt}"
-export WRT_THEME="${WRT_THEME:-bootstrap}"
+export WRT_THEME="${WRT_THEME:-vantage}"
 export WRT_NAME="${WRT_NAME:-CampusWRT}"
 export WRT_SSID="${WRT_SSID:-CampusWRT}"
 export WRT_WORD="${WRT_WORD:-12345678}"
@@ -62,7 +62,7 @@ make defconfig -j"$JOBS"
 
 if [ "${DRY_RUN:-0}" = "1" ]; then
 	echo "=== DRY_RUN=1 complete; .config verified ==="
-	grep -E "CONFIG_PACKAGE_(campusguard|luci-app-campusguard|uarf|luci-app-uarf|luci-app-homeproxy|mentohust|dogcom|https-dns-proxy|kmod-sched-bpf|kmod-macvlan)=" .config || true
+	grep -E "CONFIG_PACKAGE_(campusguard|luci-app-campusguard|uarf|luci-app-uarf|luci-theme-vantage|luci-app-vantage|luci-app-homeproxy|mentohust|dogcom|https-dns-proxy|kmod-sched-bpf|kmod-macvlan)=" .config || true
 	exit 0
 fi
 

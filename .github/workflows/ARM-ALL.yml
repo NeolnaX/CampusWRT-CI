@@ -14,7 +14,12 @@ on:
         type: choice
         options:
           - MEDIATEK-WIFI-YES
-          - QUALCOMMAX-WIFI-YES
+          - IPQ60XX-WIFI-YES
+          - IPQ60XX-WIFI-NO
+          - IPQ807X-WIFI-YES
+          - IPQ807X-WIFI-NO
+          - IPQ53XX
+          - IPQ95XX
           - ROCKCHIP
       PACKAGE:
         description: 'Extra Kconfig lines (separated by \n)'

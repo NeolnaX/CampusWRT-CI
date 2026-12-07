@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: MIT
+# CampusWRT-CI Qualcomm Wi-Fi 6 (qualcommax: IPQ60XX / IPQ807X) Matrix Cloud Build
+
+name: QCA-ALL
+
+on:
+  schedule:
+    - cron: '0 23 * * 0'
+  workflow_dispatch:
+    inputs:
+      PACKAGE:
+        description: 'Extra Kconfig lines (separated by \n)'
+        required: false
+        type: string
+      TEST:
+        description: 'Generate .config only (dry run)'
+        default: false
+        required: false
+        type: boolean
+
+permissions: write-all
+
+jobs:
+  qca:
+    name: ${{matrix.CONFIG}}
+    strategy:
+      fail-fast: false
+      matrix:
+        CONFIG: [IPQ60XX-WIFI-YES, IPQ60XX-WIFI-NO, IPQ807X-WIFI-YES, IPQ807X-WIFI-NO]
+
+    uses: ./.github/workflows/WRT-CORE.yml
+    with:
+      WRT_CONFIG: ${{matrix.CONFIG}}
+      WRT_THEME: bootstrap
+      WRT_NAME: CampusWRT
+      WRT_SSID: CampusWRT
+      WRT_WORD: 12345678
+      WRT_IP: 192.168.100.1
+      WRT_REPO: https://github.com/VIKINGYFY/immortalwrt.git
+      WRT_BRANCH: owrt
+      WRT_SOURCE: VIKINGYFY/immortalwrt
+      WRT_PACKAGE: ${{inputs.PACKAGE}}
+      WRT_TEST: ${{inputs.TEST || false}}

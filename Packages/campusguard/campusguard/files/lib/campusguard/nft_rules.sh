@@ -36,6 +36,12 @@ cg_enforce_flow_offload_safety() {
 	for br_h in $br_handles; do
 		nft delete rule bridge fw4 flow_offload handle "$br_h" 2>/dev/null || true
 	done
+
+	# On Qualcomm NSS routers (IPQ60XX/IPQ807X/IPQ53XX/IPQ95XX), stop qca-nss-ecm so NSS hardware
+	# acceleration does not bypass nftables / UARF NFQUEUE anti-detection.
+	if [ -x /etc/init.d/qca-nss-ecm ]; then
+		/etc/init.d/qca-nss-ecm stop >/dev/null 2>&1 || true
+	fi
 }
 
 cg_clear_nft_rules() {

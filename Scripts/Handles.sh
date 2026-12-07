@@ -81,6 +81,10 @@ if "ffff:fff2" not in src:
 PY
 fi
 
+# 1c. Disable GnuTLS TPM2 auto-detection to prevent undeclared TSS2 dependency on clean runners
+GNUTLS_MK="./feeds/packages/libs/gnutls/Makefile"
+FIX "gnutls" "$GNUTLS_MK" bash -c "grep -q -- '--without-tpm2' '$GNUTLS_MK' || sed -i '/package\.mk/a CONFIGURE_ARGS += --without-tpm2' '$GNUTLS_MK'"
+
 # 2. Fix openwrt-dogcom APK version format (leading 'v' rejected by apk mkpkg) & GCC flags
 if [ -f "$PACKAGE_PATH/openwrt-dogcom/Makefile" ]; then
 	echo "=== Fixing openwrt-dogcom APK PKG_VERSION ==="

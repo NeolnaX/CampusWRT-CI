@@ -50,3 +50,10 @@ fi
 if [ -n "${WRT_PACKAGE:-}" ]; then
 	echo -e "$WRT_PACKAGE" >> ./.config
 fi
+
+# Qualcomm qualcommax WIFI-NO: switch Q6 DTS to nowifi.dtsi for extra free RAM (VIKINGYFY parity)
+DTS_PATH="./target/linux/qualcommax/dts/"
+if [[ "${WRT_TARGET^^}" == *"QUALCOMMAX"* ]] && [[ "${WRT_WIFI:-}" == "WIFI-NO" ]] && [ -d "$DTS_PATH" ]; then
+	find "$DTS_PATH" -type f ! -iname '*nowifi*' -exec sed -i 's/ipq\(6018\|8074\).dtsi/ipq\1-nowifi.dtsi/g' {} +
+	echo "qualcommax set up nowifi Q6 DTS successfully!"
+fi

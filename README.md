@@ -29,8 +29,8 @@ Clean-room, open-source, multi-architecture (**x86_64 VM + ARM64 Routers**) clou
 
 ## Repository Layout
 
-- `.github/workflows/`: `X86-BUILD.yml`, `ARM-ALL.yml`, reusable `WRT-CORE.yml`
-- `Config/`: `GENERAL.txt`, `X86.txt`, `MEDIATEK-WIFI-YES.txt`, `QUALCOMMAX-WIFI-YES.txt`, `ROCKCHIP.txt`
+- `.github/workflows/`: `X86-BUILD.yml`, `ARM-ALL.yml`, `QCA-ALL.yml` (`IPQ60XX`/`IPQ807X`), `QCB-ALL.yml` (`IPQ53XX`/`IPQ95XX`), reusable `WRT-CORE.yml`
+- `Config/`: `GENERAL.txt`, `X86.txt`, `MEDIATEK-WIFI-YES.txt`, `IPQ60XX-WIFI-YES.txt`, `IPQ60XX-WIFI-NO.txt`, `IPQ807X-WIFI-YES.txt`, `IPQ807X-WIFI-NO.txt`, `IPQ53XX.txt`, `IPQ95XX.txt`, `ROCKCHIP.txt`
 - `Scripts/`: `Packages.sh`, `Handles.sh`, `Settings.sh`, `local-build.sh`, `test-x86-vm.sh` (38-assertion KVM E2E suite)
 - `Packages/campusguard/`: `campusguard` + `luci-app-campusguard`
 - `Packages/campusauth/`: `campusauth` + `luci-app-campusauth` + `campus-netkeeper`

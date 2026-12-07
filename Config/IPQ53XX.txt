@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# CampusWRT-CI Qualcomm IPQ53XX Wi-Fi 7 Profile (VIKINGYFY/OpenWRT-CI parity)
+
+CONFIG_TARGET_qualcommbe=y
+CONFIG_TARGET_qualcommbe_ipq53xx=y
+CONFIG_TARGET_MULTI_PROFILE=y
+CONFIG_TARGET_PER_DEVICE_ROOTFS=y
+
+# Supported IPQ53XX Devices (5 models)
+CONFIG_TARGET_DEVICE_qualcommbe_ipq53xx_DEVICE_jdcloud_re-cs-06=y
+CONFIG_TARGET_DEVICE_qualcommbe_ipq53xx_DEVICE_jdcloud_re-cs-08=y
+CONFIG_TARGET_DEVICE_qualcommbe_ipq53xx_DEVICE_xiaomi_be3600-pro-wired-p5=y
+CONFIG_TARGET_DEVICE_qualcommbe_ipq53xx_DEVICE_xiaomi_be3600-pro-wired-p8=y
+CONFIG_TARGET_DEVICE_qualcommbe_ipq53xx_DEVICE_xiaomi_be6500=y
+
+# Campus Wi-Fi WISP Relay (Wired + Campus Wi-Fi Dual-WAN)
+CONFIG_PACKAGE_luci-app-travelmate=y

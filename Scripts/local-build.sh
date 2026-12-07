@@ -51,6 +51,8 @@ fi
 
 # Re-index newly added custom packages under ./package/
 rm -f .config
+export WRT_TARGET="$(grep -m 1 -oP '^CONFIG_TARGET_\K[^=_]+(?=\=y)' "$CI_ROOT/Config/$WRT_CONFIG.txt" || true)"
+export WRT_WIFI="$(grep -oE 'WIFI-(YES|NO)$' <<< "${WRT_CONFIG^^}" || true)"
 cat "$CI_ROOT/Config/$WRT_CONFIG.txt" "$CI_ROOT/Config/GENERAL.txt" > .config
 "$CI_ROOT/Scripts/Settings.sh"
 "$CI_ROOT/.github/scripts/prepare-build-host.sh"

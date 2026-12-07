@@ -29,7 +29,7 @@ Clean-room, open-source, multi-architecture (**x86_64 VM + ARM64 Routers**) clou
 
 ## Repository Layout
 
-- `.github/workflows/`: `X86-BUILD.yml`, `ARM-ALL.yml`, `MTK-ALL.yml` (`MEDIATEK-WIFI-YES`/`NO`), `QCA-ALL.yml` (`IPQ60XX`/`IPQ807X`), `QCB-ALL.yml` (`IPQ53XX`/`IPQ95XX`), reusable `WRT-CORE.yml`
+- `.github/workflows/`: `Auto-Clean.yml` (daily 04:00 CST clean + trigger), `Cache-Clean.yml` (weekly Mon 03:30 CST cache prune), `X86-BUILD.yml`, `MTK-ALL.yml` (`MEDIATEK-WIFI-YES`/`NO`), `QCA-ALL.yml` (`IPQ60XX`/`IPQ807X`), `QCB-ALL.yml` (`IPQ53XX`/`IPQ95XX`), `ARM-ALL.yml` (manual single-target), reusable `WRT-CORE.yml`
 - `Config/`: `GENERAL.txt`, `X86.txt`, `MEDIATEK-WIFI-YES.txt`, `MEDIATEK-WIFI-NO.txt`, `IPQ60XX-WIFI-YES.txt`, `IPQ60XX-WIFI-NO.txt`, `IPQ807X-WIFI-YES.txt`, `IPQ807X-WIFI-NO.txt`, `IPQ53XX.txt`, `IPQ95XX.txt`, `ROCKCHIP.txt`
 - `Scripts/`: `Packages.sh`, `Handles.sh`, `Settings.sh`, `local-build.sh`, `test-x86-vm.sh` (38-assertion KVM E2E suite)
 - `Packages/campusguard/`: `campusguard` + `luci-app-campusguard`

@@ -3,8 +3,7 @@
 name: ARM-ALL
 
 on:
-  schedule:
-    - cron: '0 22 * * 0'
+  # 单平台按需手动编译（每日全量自动编译由 Auto-Clean -> MTK-ALL / QCA-ALL / QCB-ALL / X86-BUILD 负责）
   workflow_dispatch:
     inputs:
       TARGET_CONFIG:

@@ -4,8 +4,11 @@
 name: MTK-ALL
 
 on:
-  schedule:
-    - cron: '30 22 * * 0'
+  # 自动编译：每天 04:00 (UTC+8) Auto-Clean 清理完成后自动触发
+  workflow_run:
+    workflows: ["Auto-Clean"]
+    types:
+      - completed
   workflow_dispatch:
     inputs:
       PACKAGE:
@@ -23,6 +26,7 @@ permissions: write-all
 jobs:
   mtk:
     name: ${{matrix.CONFIG}}
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     strategy:
       fail-fast: false
       matrix:

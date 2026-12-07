@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MIT
+# CampusWRT-CI Weekly Build Cache Clean (mirrors VIKINGYFY/OpenWRT-CI)
+# Runs every Monday at 03:30 CST (UTC+8) = Sunday 19:30 UTC (30 min before Monday Auto-Clean).
+
+name: Cache-Clean
+
+on:
+  schedule:
+    # 每周一北京时间 03:30 (UTC+8) = 周日 UTC 19:30 清空编译缓存
+    - cron: '30 19 * * 0'
+  workflow_dispatch:
+
+permissions: write-all
+
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  cleanup:
+    name: Clean GitHub Actions Caches
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout CampusWRT-CI
+        uses: actions/checkout@v4
+
+      - name: Delete All Actions Caches
+        run: gh cache delete --all || true

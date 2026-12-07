@@ -3,8 +3,11 @@
 name: X86-BUILD
 
 on:
-  schedule:
-    - cron: '0 21 * * 0'
+  # 自动编译：每天 04:00 (UTC+8) Auto-Clean 清理完成后自动触发
+  workflow_run:
+    workflows: ["Auto-Clean"]
+    types:
+      - completed
   workflow_dispatch:
     inputs:
       PACKAGE:
@@ -22,6 +25,7 @@ permissions: write-all
 jobs:
   x86:
     name: X86_64 VM Firmware
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     uses: ./.github/workflows/WRT-CORE.yml
     with:
       WRT_CONFIG: X86

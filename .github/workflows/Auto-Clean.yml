@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: MIT
+# CampusWRT-CI Daily Auto-Clean (mirrors VIKINGYFY/OpenWRT-CI)
+# Runs every day at 04:00 CST (UTC+8) = 20:00 UTC, deletes previous Releases/Tags/Runs,
+# and triggers X86-BUILD, MTK-ALL, QCA-ALL, QCB-ALL via workflow_run upon completion.
+
+name: Auto-Clean
+
+on:
+  schedule:
+    # 每天北京时间 04:00 (UTC+8) = UTC 20:00 自动清理前一天发布并触发重编
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+
+permissions: write-all
+
+jobs:
+  auto_clean:
+    name: Delete Previous Releases & Workflows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete old Releases, Tags and Workflow Runs
+        uses: ophub/delete-releases-workflows@main
+        with:
+          gh_token: ${{ secrets.GITHUB_TOKEN }}
+          delete_releases: true
+          releases_keep_latest: 0
+          delete_tags: true
+          delete_workflows: true
+          workflows_keep_day: 0

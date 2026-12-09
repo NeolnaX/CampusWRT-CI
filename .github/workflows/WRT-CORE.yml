@@ -232,7 +232,19 @@ jobs:
             fi
 
             find ./bin/targets/ -type f \( -name '*.img.gz' -o -name '*.img' -o -name '*.qcow2' -o -name '*.vmdk' -o -name '*.bin' -o -name '*.ubi' -o -name '*.itb' -o -name '*.fip' -o -name '*.trx' -o -name '*.tar' -o -name '*.manifest' \) -exec cp -f {} ./upload/ \;
-            (cd ./upload && rm -f sha256sums.txt && sha256sum * > sha256sums.txt)
+            # Bundle auxiliary bootloader blobs (preloader / bl31-uboot / gpt / ram-bl2) into one archive
+            # so MediaTek/ARM releases stay concise and do not trip GitHub Release secondary rate limits.
+            (
+              cd ./upload
+              shopt -s nullglob
+              BL_FILES=(*-preloader.bin *-bl31-uboot.fip *-gpt.bin *-ram-*-bl2.bin)
+              if [ ${#BL_FILES[@]} -gt 0 ]; then
+                tar -czf "bootloaders-${WRT_CONFIG}-${WRT_DATE}.tar.gz" "${BL_FILES[@]}"
+                rm -f "${BL_FILES[@]}"
+              fi
+              rm -f sha256sums.txt
+              sha256sum * > sha256sums.txt
+            )
           fi
 
       - name: Upload Dry-Run Config Artifact
@@ -244,17 +256,50 @@ jobs:
 
       - name: Release Firmware
         if: ${{ !inputs.WRT_TEST }}
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: CampusWRT-${{env.WRT_CONFIG}}-${{env.WRT_DATE}}
-          files: ./wrt/upload/*
-          body: |
-            ## CampusWRT (${{env.WRT_CONFIG}})
-            - **Upstream**: `${{env.WRT_REPO}}` (`${{env.WRT_BRANCH}}` @ `${{env.WRT_HASH}}`)
-            - **Kernel**: `${{env.WRT_KVER}}`
-            - **Default Theme**: `${{env.WRT_THEME}}`
-            - **Default LAN IP**: `${{env.WRT_IP}}` (SSH & LuCI enabled, root password unset)
-            - **Included Core Apps**: `${{env.WRT_LIST}}`
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="CampusWRT-${WRT_CONFIG}-${WRT_DATE}"
+          NOTES_FILE="/tmp/release-notes-${WRT_CONFIG}.md"
+          cat > "$NOTES_FILE" <<EOF
+          ## CampusWRT (${WRT_CONFIG})
+          - **Upstream**: \`${WRT_REPO}\` (\`${WRT_BRANCH}\` @ \`${WRT_HASH}\`)
+          - **Kernel**: \`${WRT_KVER}\`
+          - **Default Theme**: \`${WRT_THEME}\`
+          - **Default LAN IP**: \`${WRT_IP}\` (SSH & LuCI enabled, root password unset)
+          - **Included Core Apps**: \`${WRT_LIST}\`
+          EOF
+
+          # Create release first (with retry in case of transient API lag)
+          for attempt in 1 2 3 4; do
+            if gh release create "$TAG" --title "$TAG" --notes-file "$NOTES_FILE"; then
+              break
+            fi
+            [ "$attempt" -eq 4 ] && exit 1
+            sleep $((attempt * 10))
+          done
+
+          # Upload assets sequentially with pacing + backoff retry to avoid GitHub secondary rate limits
+          shopt -s nullglob
+          FILES=(./wrt/upload/*)
+          echo "Uploading ${#FILES[@]} release assets to ${TAG}..."
+          for f in "${FILES[@]}"; do
+            [ -f "$f" ] || continue
+            uploaded=0
+            for attempt in 1 2 3 4 5; do
+              if gh release upload "$TAG" "$f" --clobber; then
+                uploaded=1
+                break
+              fi
+              wait_s=$((attempt * 20))
+              echo "Upload retry ${attempt}/5 for $(basename "$f") after ${wait_s}s..."
+              sleep "$wait_s"
+            done
+            [ "$uploaded" -eq 1 ] || { echo "Failed to upload $f after 5 attempts"; exit 1; }
+            sleep 0.6
+          done
 
   cache-rollover:
     name: Roll Cache Generations (${{inputs.WRT_CONFIG}})

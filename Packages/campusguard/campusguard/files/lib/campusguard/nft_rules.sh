@@ -266,14 +266,16 @@ cg_apply_nft_rules() {
 			echo "        iifname \"$lan_dev\" meta nfproto ipv6 drop"
 		fi
 		if [ "$icmp_filter" = "1" ]; then
+			echo "        oifname != \"$lan_dev\" icmp type destination-unreachable icmp code frag-needed accept"
 			echo "        oifname != \"$lan_dev\" icmp type { destination-unreachable, redirect } drop"
 		fi
 		echo "    }"
 
-		# 5. OUTPUT guard: suppress router ICMP redirect/unreachable leaks
+		# 5. OUTPUT guard: suppress router ICMP redirect/unreachable leaks (preserve PMTUD frag-needed)
 		echo "    chain output_guard {"
 		echo "        type filter hook output priority filter - 5; policy accept;"
 		if [ "$icmp_filter" = "1" ]; then
+			echo "        oifname != \"$lan_dev\" icmp type destination-unreachable icmp code frag-needed accept"
 			echo "        oifname != \"$lan_dev\" icmp type { destination-unreachable, redirect } drop"
 		fi
 		echo "    }"
@@ -299,16 +301,16 @@ cg_apply_nft_rules() {
 			echo "        tcp dport 22 return"
 			echo "        ip daddr { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 255.255.255.255 } return"
 			echo "        ip6 daddr { ::1/128, fc00::/7, fe80::/10, ff00::/8 } return"
-			# In pure-UA mode (no per-packet L3), skip confirmed non-HTTP flows (ct mark lower bits == 43)
+			# In pure-UA mode (or when eBPF TCX handles L3 IPID), skip confirmed non-HTTP flows (ct mark lower bits == 43)
 			[ "$per_packet_l3" = "0" ] && echo "        meta l4proto tcp ct direction original ct mark & 0x0fffffff == 43 return"
 			if [ "$mode" = "dual_split" ]; then
-				[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original ct mark & 0xf0000000 == 0x20000000 counter queue num ${mb_q_spec}"
-				[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original counter queue num ${pc_q_spec}"
-				echo "        meta l4proto tcp ct direction original ct mark & 0xf0000000 == 0x20000000 counter queue num ${mb_q_spec}"
-				echo "        meta l4proto tcp ct direction original counter queue num ${pc_q_spec}"
+				[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original ct mark & 0xf0000000 == 0x20000000 counter queue num ${mb_q_spec} bypass"
+				[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original counter queue num ${pc_q_spec} bypass"
+				echo "        meta l4proto tcp ct direction original ct mark & 0xf0000000 == 0x20000000 counter queue num ${mb_q_spec} bypass"
+				echo "        meta l4proto tcp ct direction original counter queue num ${pc_q_spec} bypass"
 			else
-				[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original counter queue num ${pc_q_spec}"
-				echo "        meta l4proto tcp ct direction original counter queue num ${pc_q_spec}"
+				[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original counter queue num ${pc_q_spec} bypass"
+				echo "        meta l4proto tcp ct direction original counter queue num ${pc_q_spec} bypass"
 			fi
 			echo "    }"
 		fi

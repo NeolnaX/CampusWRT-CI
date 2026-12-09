@@ -1,6 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Runtime DNS telemetry blocklist & DoH/AAAA hygiene (writes only to /tmp)
+# Runtime DNS telemetry blocklist, campus DHCP DNS passthrough & DoH/AAAA hygiene (writes only to /tmp)
+
+. /lib/functions.sh
+. /lib/functions/network.sh
 
 CG_DNS_CONF="/tmp/dnsmasq.d/campusguard.conf"
 CG_CUSTOM_GAME_DOMAINS="/etc/campusguard/custom_game_domains.list"
@@ -11,6 +14,8 @@ cg_apply_dns_rules() {
 	local filter_aaaa="$3"
 	local ntp_hijack="$4"
 	local dpi_split="${5:-1}"
+	local campus_dns_pass="${6:-1}"
+	local wan_iface="${7:-wan}"
 	local changed_dhcp=0
 	local changed_sys=0
 
@@ -33,7 +38,7 @@ cg_apply_dns_rules() {
 		changed_dhcp=1
 	fi
 
-	if [ "$telemetry" = "1" ] || [ "$dpi_split" = "1" ]; then
+	if [ "$telemetry" = "1" ] || [ "$dpi_split" = "1" ] || [ "$campus_dns_pass" = "1" ]; then
 		local tmpf="/tmp/campusguard-dns.tmp"
 		: > "$tmpf"
 		if [ "$telemetry" = "1" ]; then
@@ -111,6 +116,39 @@ EOF
 			config_load campusguard
 			config_list_foreach main custom_game_domains _cg_emit_uci_game_dom
 			config_list_foreach main custom_drop_udp_domains _cg_emit_uci_drop_dom
+		fi
+
+		if [ "$campus_dns_pass" = "1" ]; then
+			local wan_dns_list="" valid_dns="" d_ip
+			network_flush_cache
+			network_get_dnsserver wan_dns_list "$wan_iface" 2>/dev/null || true
+			if [ -z "$wan_dns_list" ] && [ -r /tmp/resolv.conf.d/resolv.conf.auto ]; then
+				wan_dns_list="$(awk '/^nameserver[[:space:]]+/ {print $2}' /tmp/resolv.conf.d/resolv.conf.auto)"
+			fi
+			for d_ip in $wan_dns_list; do
+				printf '%s' "$d_ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || continue
+				case "$d_ip" in 127.*|0.*) continue ;; esac
+				valid_dns="$valid_dns $d_ip"
+			done
+			if [ -n "$valid_dns" ]; then
+				echo "# CampusGuard WAN DHCP DNS passthrough (keeps school portal & intranet resolvable under DoH)" >> "$tmpf"
+				for d_ip in $valid_dns; do
+					for c_dom in edu.cn drcom.cn srun.com ruijie.com.cn eportal.cn; do
+						echo "server=/${c_dom}/${d_ip}" >> "$tmpf"
+					done
+				done
+				_cg_emit_uci_campus_dom() {
+					local dom="$1" ip_item
+					dom="$(printf '%s' "$dom" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+					[ -n "$dom" ] || return 0
+					printf '%s' "$dom" | grep -qE '^[A-Za-z0-9.-]+$' || return 0
+					for ip_item in $valid_dns; do
+						echo "server=/${dom}/${ip_item}" >> "$tmpf"
+					done
+				}
+				config_load campusguard
+				config_list_foreach main custom_campus_domains _cg_emit_uci_campus_dom
+			fi
 		fi
 
 		if [ ! -f "$CG_DNS_CONF" ] || ! cmp -s "$tmpf" "$CG_DNS_CONF"; then

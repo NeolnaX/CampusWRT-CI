@@ -104,7 +104,7 @@ start_service() {
 	local ttl_enabled ttl_value tracert ipid_enabled tcpts_strip tcpwin_norm ebpf_offload
 	local dscp_zero icmp_filter icmp_drop_low_ttl ua_enabled ua_mode uarf_queues pc_ua mb_ua
 	local desync_reorder desync_inject desync_inject_ttl desync_ports
-	local dns_hijack dns_block_tcp53 dns_filter_aaaa dns_telemetry_block ntp_hijack
+	local dns_hijack dns_block_tcp53 dns_filter_aaaa dns_telemetry_block dns_campus_passthrough ntp_hijack
 	local block_quic ipv6_guard dpi_split disable_flow_offload dhcp_fp
 	config_get_bool ttl_enabled main ttl_enabled 1
 	config_get ttl_value main ttl_value 128
@@ -129,6 +129,7 @@ start_service() {
 	config_get_bool dns_block_tcp53 main dns_block_tcp53 1
 	config_get_bool dns_filter_aaaa main dns_filter_aaaa 1
 	config_get_bool dns_telemetry_block main dns_telemetry_block 1
+	config_get_bool dns_campus_passthrough main dns_campus_passthrough 1
 	config_get_bool ntp_hijack main ntp_hijack 1
 	config_get_bool block_quic main block_quic 0
 	config_get_bool ipv6_guard main ipv6_guard 1
@@ -218,8 +219,8 @@ start_service() {
 		"$wan_pc_iface" "$wan_mb_iface" "$pc_ttl_thresh" "$ua_enabled" "$pc_q_spec" "$mb_q_spec" \
 		"$dhcp_classify" "$per_packet_l3" "$desync_inject" "$uarf_active" "$dpi_split" "$icmp_drop_low_ttl" "$desync_reorder"
 
-	# 5. DNS telemetry blocklist, AAAA/HTTPS filter, NTP server & nftset DPI domain split
-	cg_apply_dns_rules "$mode" "$dns_telemetry_block" "$dns_filter_aaaa" "$ntp_hijack" "$dpi_split"
+	# 5. DNS telemetry blocklist, AAAA/HTTPS filter, NTP server, campus DHCP DNS passthrough & nftset DPI split
+	cg_apply_dns_rules "$mode" "$dns_telemetry_block" "$dns_filter_aaaa" "$ntp_hijack" "$dpi_split" "$dns_campus_passthrough" "$wan_pc_iface"
 
 	# 6. Launch UARF (NeolnaX/ua2f-rs: Rust NFQUEUE Streaming HTTP DFA + Aya eBPF TCX + DPI Desync)
 	if [ "$uarf_active" = "1" ]; then

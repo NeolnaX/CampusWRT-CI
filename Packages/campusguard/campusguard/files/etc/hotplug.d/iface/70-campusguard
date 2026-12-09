@@ -24,9 +24,10 @@ if [ "$INTERFACE" = "$wan_pc" ] || [ "$INTERFACE" = "$wan_mb" ]; then
 		cg_refresh_policy_routes "$wan_pc" "$wan_mb" "$pc_table" "$mb_table" "$failover_policy"
 	fi
 
-	# Refresh nftables ruleset in-place with resolved WAN devices
+	# Refresh nftables ruleset & WAN DHCP DNS passthrough in-place with resolved WAN devices
 	. /lib/functions.sh
 	. /lib/campusguard/nft_rules.sh
+	. /lib/campusguard/dns_rules.sh
 	config_load campusguard
 	config_get_bool ttl_enabled main ttl_enabled 1
 	config_get ttl_value main ttl_value 128
@@ -36,6 +37,9 @@ if [ "$INTERFACE" = "$wan_pc" ] || [ "$INTERFACE" = "$wan_mb" ]; then
 	config_get_bool icmp_drop_low_ttl main icmp_drop_low_ttl 0
 	config_get_bool dns_hijack main dns_hijack 1
 	config_get_bool dns_block_tcp53 main dns_block_tcp53 1
+	config_get_bool dns_filter_aaaa main dns_filter_aaaa 1
+	config_get_bool dns_telemetry_block main dns_telemetry_block 1
+	config_get_bool dns_campus_passthrough main dns_campus_passthrough 1
 	config_get_bool ntp_hijack main ntp_hijack 1
 	config_get_bool block_quic main block_quic 0
 	config_get_bool ipv6_guard main ipv6_guard 1
@@ -80,6 +84,9 @@ if [ "$INTERFACE" = "$wan_pc" ] || [ "$INTERFACE" = "$wan_mb" ]; then
 		"$dns_hijack" "$dns_block_tcp53" "$ntp_hijack" "$block_quic" "$ipv6_guard" \
 		"$wan_pc" "$wan_mb" "$pc_ttl_thresh" "$ua_enabled" "$pc_q_spec" "$mb_q_spec" \
 		"$dhcp_classify" "$per_packet_l3" "$desync_inject" "$uarf_active" "$dpi_split" "$icmp_drop_low_ttl" "$desync_reorder"
+
+	# Sync school DHCP-assigned DNS into dnsmasq rules if WAN DNS changed (no-op via cmp -s when unchanged)
+	cg_apply_dns_rules "$mode" "$dns_telemetry_block" "$dns_filter_aaaa" "$ntp_hijack" "$dpi_split" "$dns_campus_passthrough" "$wan_pc"
 
 	# Only start/reload full service if uarf-core is not running yet (e.g. WAN came up late on boot)
 	if ! pidof uarf-core >/dev/null 2>&1; then

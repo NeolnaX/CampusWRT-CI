@@ -147,7 +147,8 @@ return view.extend({
 		o = s.taboption('protocol', form.Flag, 'ntp_hijack', _('劫持局域网 UDP/123 NTP 同步到本机'));
 		o.rmempty = false;
 
-		o = s.taboption('protocol', form.Flag, 'block_quic', _('阻断 QUIC (UDP/443) 防特征绕行'));
+		o = s.taboption('protocol', form.Flag, 'block_quic', _('阻断 QUIC (UDP/443) 防特征绕行'),
+			_('默认关闭。开启可能影响手游内资源热更/下载（如腾讯 GCloud/Puffer 等走 UDP/443 的下载器）。'));
 		o.rmempty = false;
 
 		o = s.taboption('protocol', form.Flag, 'ipv6_guard', _('阻断 LAN IPv6 转发防多终端泄漏'));

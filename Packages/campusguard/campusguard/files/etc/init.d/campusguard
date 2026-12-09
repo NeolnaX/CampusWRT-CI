@@ -123,7 +123,7 @@ start_service() {
 	config_get_bool dns_filter_aaaa main dns_filter_aaaa 1
 	config_get_bool dns_telemetry_block main dns_telemetry_block 1
 	config_get_bool ntp_hijack main ntp_hijack 1
-	config_get_bool block_quic main block_quic 1
+	config_get_bool block_quic main block_quic 0
 	config_get_bool ipv6_guard main ipv6_guard 1
 	config_get_bool disable_flow_offload main disable_flow_offload 1
 	config_get dhcp_fp main dhcp_fingerprint "windows"
@@ -199,12 +199,19 @@ start_service() {
 		mb_q_spec="${mb_q_start}-$((mb_q_start + 1))"
 	fi
 
+	# When Aya eBPF TCX offload is active, L3 IPID/TCP-TS/TCP-Win normalization runs in kernel space;
+	# avoid forcing all UDP and confirmed non-HTTP TCP flows (ct mark == 43) into userspace NFQUEUE.
+	local per_packet_l3="$ipid_enabled"
+	if [ "$ebpf_offload" = "1" ] && [ -s "$UARF_EBPF_OBJ" ]; then
+		per_packet_l3="0"
+	fi
+
 	# 5. Atomic nftables ruleset (includes postrouting_uarf NFQUEUE dispatch)
 	cg_apply_nft_rules \
 		"$mode" "$ttl_enabled" "$ttl_value" "$tracert" "$dscp_zero" "$icmp_filter" \
 		"$dns_hijack" "$dns_block_tcp53" "$ntp_hijack" "$block_quic" "$ipv6_guard" \
 		"$wan_pc_iface" "$wan_mb_iface" "$pc_ttl_thresh" "$ua_enabled" "$pc_q_spec" "$mb_q_spec" \
-		"$dhcp_classify" "$ipid_enabled" "$desync_inject" "$uarf_active"
+		"$dhcp_classify" "$per_packet_l3" "$desync_inject" "$uarf_active"
 
 	# 6. Launch UARF (NeolnaX/ua2f-rs: Rust NFQUEUE Streaming HTTP DFA + Aya eBPF TCX + DPI Desync)
 	if [ "$uarf_active" = "1" ]; then

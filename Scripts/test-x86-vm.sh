@@ -426,6 +426,9 @@ else
 	fail "DNS TCP/53 bypass block unexpected result: $TCP53_RES"
 fi
 
+# Opt-in QUIC UDP/443 block verification (default is 0 to preserve mobile game CDN downloads)
+vm_ssh "uci set campusguard.main.block_quic='1'; uci commit campusguard; /etc/init.d/campusguard reload" >/dev/null 2>&1
+sleep 1
 QUIC_RES="$(ip netns exec ns_cg_mb python3 - <<'PY'
 import socket
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -441,8 +444,9 @@ except socket.timeout:
     print("TIMEOUT")
 PY
 )"
+vm_ssh "uci set campusguard.main.block_quic='0'; uci commit campusguard; /etc/init.d/campusguard reload" >/dev/null 2>&1
 if [ "$QUIC_RES" = "REJECTED" ]; then
-	pass "QUIC UDP/443 blocked cleanly (ICMP reject)"
+	pass "QUIC UDP/443 opt-in block verified cleanly (ICMP reject)"
 else
 	fail "QUIC UDP/443 block unexpected result: $QUIC_RES"
 fi

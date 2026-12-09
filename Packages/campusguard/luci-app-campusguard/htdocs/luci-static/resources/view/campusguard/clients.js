@@ -55,8 +55,6 @@ return view.extend({
 			return uci.save().then(function() {
 				return uci.apply();
 			}).then(function() {
-				return callReload();
-			}).then(function() {
 				ui.addNotification(null, E('p', _('已更新终端 %s 策略并重载 nftables。').format(c.ip || c.mac)), 'info');
 				window.location.reload();
 			});

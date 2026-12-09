@@ -30,6 +30,8 @@ config main 'main'
 	option dns_block_tcp53 '1'
 	option dns_filter_aaaa '1'
 	option dns_telemetry_block '1'
+	# Forward campus/portal domains (*.edu.cn, etc.) to WAN DHCP-assigned school DNS even when DoH is enabled
+	option dns_campus_passthrough '1'
 	option ntp_hijack '1'
 	# Keep QUIC (UDP/443) allowed by default so mobile game CDN downloaders (e.g. Tencent GCloud/Puffer, Bilibili) do not stall
 	option block_quic '0'

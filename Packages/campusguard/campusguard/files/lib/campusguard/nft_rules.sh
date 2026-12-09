@@ -73,6 +73,7 @@ cg_apply_nft_rules() {
 	local uarf_active="${21:-1}"
 	local dpi_split="${22:-1}"
 	local icmp_drop_low_ttl="${23:-0}"
+	local desync_reorder="${24:-0}"
 
 	network_flush_cache
 	local lan_dev lan_ip lan_net wan_pc_dev wan_mb_dev wan_pc_ip wan_mb_ip
@@ -172,6 +173,18 @@ cg_apply_nft_rules() {
 		done < "$CG_DHCP_DB"
 	fi
 
+	# Preserve live dnsmasq nftset dynamic IP elements across WAN ifup/ifupdate & reloads
+	_cg_dump_nft_set_elems() {
+		nft list set inet campusguard "$1" 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | sort -u | tr '\n' ',' | sed 's/,$//; s/,/, /g'
+	}
+	local cur_game_ips="" cur_pc_only_ips="" cur_mb_only_ips="" cur_drop_udp_ips=""
+	if [ "$dpi_split" = "1" ] && nft list table inet campusguard >/dev/null 2>&1; then
+		cur_game_ips="$(_cg_dump_nft_set_elems game_cdn_ips)"
+		cur_pc_only_ips="$(_cg_dump_nft_set_elems pc_only_ips)"
+		cur_mb_only_ips="$(_cg_dump_nft_set_elems mobile_only_ips)"
+		cur_drop_udp_ips="$(_cg_dump_nft_set_elems dpi_drop_udp_ips)"
+	fi
+
 	{
 		echo "table inet campusguard {"
 
@@ -204,21 +217,25 @@ cg_apply_nft_rules() {
 		echo "        type ipv4_addr"
 		echo "        flags timeout"
 		echo "        timeout 24h"
+		[ -n "$cur_game_ips" ] && echo "        elements = { $cur_game_ips }"
 		echo "    }"
 		echo "    set pc_only_ips {"
 		echo "        type ipv4_addr"
 		echo "        flags timeout"
 		echo "        timeout 24h"
+		[ -n "$cur_pc_only_ips" ] && echo "        elements = { $cur_pc_only_ips }"
 		echo "    }"
 		echo "    set mobile_only_ips {"
 		echo "        type ipv4_addr"
 		echo "        flags timeout"
 		echo "        timeout 24h"
+		[ -n "$cur_mb_only_ips" ] && echo "        elements = { $cur_mb_only_ips }"
 		echo "    }"
 		echo "    set dpi_drop_udp_ips {"
 		echo "        type ipv4_addr"
 		echo "        flags timeout"
 		echo "        timeout 24h"
+		[ -n "$cur_drop_udp_ips" ] && echo "        elements = { $cur_drop_udp_ips }"
 		echo "    }"
 
 		# 1. Early PREROUTING ban + classification (BEFORE routing & dstnat)
@@ -296,7 +313,7 @@ cg_apply_nft_rules() {
 			echo "        iifname \"$lan_dev\" tcp dport { 53, 853 } reject with tcp reset"
 		fi
 		if [ "$ipv6_guard" = "1" ]; then
-			echo "        iifname \"$lan_dev\" meta nfproto ipv6 drop"
+			echo "        iifname \"$lan_dev\" meta nfproto ipv6 reject with icmpv6 adm-prohibited"
 		fi
 		if [ "$icmp_filter" = "1" ]; then
 			echo "        oifname != \"$lan_dev\" icmp type destination-unreachable icmp code frag-needed accept"
@@ -317,7 +334,11 @@ cg_apply_nft_rules() {
 		echo "    }"
 
 		# 5.5 POSTROUTING UARF NFQUEUE dispatch (priority mangle - 5, BEFORE postrouting_mangle TTL/DSCP)
-		if [ "$uarf_active" = "1" ]; then
+		local need_nfq=0
+		if [ "$ua_enabled" = "1" ] || [ "$per_packet_l3" = "1" ] || [ "$desync_reorder" = "1" ] || [ "$desync_inject" = "1" ]; then
+			need_nfq=1
+		fi
+		if [ "$uarf_active" = "1" ] && [ "$need_nfq" = "1" ]; then
 			echo "    chain postrouting_uarf {"
 			echo "        type filter hook postrouting priority mangle - 5; policy accept;"
 			# Bypass fake desync-inject packets & PortalRelay client bypass marks (preserve upper 4 routing bits)

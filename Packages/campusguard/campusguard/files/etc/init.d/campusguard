@@ -178,9 +178,6 @@ start_service() {
 		cg_apply_dhcp_profile "$wan_pc_iface" "$eff_dhcp"
 	fi
 
-	# 4. DNS telemetry blocklist, AAAA filter, NTP server & nftset DPI domain split
-	cg_apply_dns_rules "$mode" "$dns_telemetry_block" "$dns_filter_aaaa" "$ntp_hijack" "$dpi_split"
-
 	local lan_dev=""
 	network_flush_cache
 	network_get_device lan_dev lan
@@ -214,12 +211,15 @@ start_service() {
 		per_packet_l3="0"
 	fi
 
-	# 5. Atomic nftables ruleset (includes postrouting_uarf NFQUEUE dispatch & nftset DPI split)
+	# 4. Atomic nftables ruleset FIRST so dynamic nftset sets exist before dnsmasq reloads
 	cg_apply_nft_rules \
 		"$mode" "$ttl_enabled" "$ttl_value" "$tracert" "$dscp_zero" "$icmp_filter" \
 		"$dns_hijack" "$dns_block_tcp53" "$ntp_hijack" "$block_quic" "$ipv6_guard" \
 		"$wan_pc_iface" "$wan_mb_iface" "$pc_ttl_thresh" "$ua_enabled" "$pc_q_spec" "$mb_q_spec" \
-		"$dhcp_classify" "$per_packet_l3" "$desync_inject" "$uarf_active" "$dpi_split" "$icmp_drop_low_ttl"
+		"$dhcp_classify" "$per_packet_l3" "$desync_inject" "$uarf_active" "$dpi_split" "$icmp_drop_low_ttl" "$desync_reorder"
+
+	# 5. DNS telemetry blocklist, AAAA/HTTPS filter, NTP server & nftset DPI domain split
+	cg_apply_dns_rules "$mode" "$dns_telemetry_block" "$dns_filter_aaaa" "$ntp_hijack" "$dpi_split"
 
 	# 6. Launch UARF (NeolnaX/ua2f-rs: Rust NFQUEUE Streaming HTTP DFA + Aya eBPF TCX + DPI Desync)
 	if [ "$uarf_active" = "1" ]; then
@@ -276,8 +276,6 @@ stop_service() {
 }
 
 reload_service() {
-	stop
-	sleep 1
 	start
 }
 

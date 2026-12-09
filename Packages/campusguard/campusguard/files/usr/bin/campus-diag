@@ -66,13 +66,16 @@ list_clients_json() {
 
 run_diag_json() {
 	network_flush_cache
+	local wan_pc_iface wan_mb_iface
+	wan_pc_iface="$(uci -q get campusguard.dual.wan_pc_iface || echo wan)"
+	wan_mb_iface="$(uci -q get campusguard.dual.wan_mb_iface || echo wan_mb)"
 	local wan_dev="" wan_ip="" wan_gw="" wan_proto="" wan_mb_dev="" wan_mb_ip=""
-	network_get_device wan_dev wan
-	network_get_ipaddr wan_ip wan
-	network_get_gateway wan_gw wan
-	wan_proto="$(uci -q get network.wan.proto || echo none)"
-	network_get_device wan_mb_dev wan_mb
-	network_get_ipaddr wan_mb_ip wan_mb
+	network_get_device wan_dev "$wan_pc_iface"
+	network_get_ipaddr wan_ip "$wan_pc_iface"
+	network_get_gateway wan_gw "$wan_pc_iface"
+	wan_proto="$(uci -q get "network.${wan_pc_iface}.proto" || echo none)"
+	network_get_device wan_mb_dev "$wan_mb_iface"
+	network_get_ipaddr wan_mb_ip "$wan_mb_iface"
 
 	local cg_en cg_mode flow_sw flow_hw uarf_cnt nft_ok ebpf_jit
 	cg_en="$(uci -q get campusguard.main.enabled || echo 0)"
@@ -184,11 +187,14 @@ do_repair() {
 	local act="$1"
 	case "$act" in
 		renew_wan)
-			ifdown wan >/dev/null 2>&1 || true
-			[ -n "$(uci -q get network.wan_mb)" ] && ifdown wan_mb >/dev/null 2>&1 || true
+			local wan_pc_iface wan_mb_iface
+			wan_pc_iface="$(uci -q get campusguard.dual.wan_pc_iface || echo wan)"
+			wan_mb_iface="$(uci -q get campusguard.dual.wan_mb_iface || echo wan_mb)"
+			ifdown "$wan_pc_iface" >/dev/null 2>&1 || true
+			[ -n "$(uci -q get "network.${wan_mb_iface}")" ] && ifdown "$wan_mb_iface" >/dev/null 2>&1 || true
 			sleep 1
-			ifup wan >/dev/null 2>&1 &
-			[ -n "$(uci -q get network.wan_mb)" ] && ifup wan_mb >/dev/null 2>&1 &
+			ifup "$wan_pc_iface" >/dev/null 2>&1 &
+			[ -n "$(uci -q get "network.${wan_mb_iface}")" ] && ifup "$wan_mb_iface" >/dev/null 2>&1 &
 			echo '{"ok":true,"action":"renew_wan"}'
 			;;
 		restart_campusguard)

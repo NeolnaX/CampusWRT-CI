@@ -80,6 +80,7 @@ CONFIG_PACKAGE_luci-app-autoreboot=y
 
 # === Core CLI & Verification Tools (Cross-Arch Lightweight) ===
 CONFIG_PACKAGE_ip-full=y
+CONFIG_PACKAGE_conntrack=y
 CONFIG_PACKAGE_tc-tiny=y
 CONFIG_PACKAGE_nftables-json=y
 CONFIG_PACKAGE_iptables-nft=y

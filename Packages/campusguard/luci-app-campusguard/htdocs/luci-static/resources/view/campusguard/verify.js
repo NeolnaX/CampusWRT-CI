@@ -43,12 +43,15 @@ return view.extend({
 			[ _('nftables 调度'), 'campusguard=%s | uarf_nfq=%s'.format(st.nft_campusguard ? 'OK' : 'NO', st.nft_uarf ? 'OK' : 'NO') ],
 			[ _('Flow Offloading 安全'), badge(st.flow_offloading_sw == 0 && st.flow_offloading_hw == 0, '已关闭（安全）', '开启中（可能绕过防检测！）') ],
 			[ _('防火墙基线'), 'FORWARD=%s | SYN_FLOOD=%s'.format(st.firewall_forward || '-', st.firewall_syn_flood) ],
-			[ _('TCP 协议栈指纹'), 'timestamps=%s | syn_retries=%s | ports=%s | cc=%s'.format(
-				st.sysctl_tcp_timestamps, st.sysctl_syn_retries, st.sysctl_port_range || '-', st.sysctl_cc || '-') ],
+			[ _('TCP 协议栈指纹'), 'timestamps=%s | ecn=%s | syn_retries=%s | ports=%s | cc=%s'.format(
+				st.sysctl_tcp_timestamps, st.sysctl_tcp_ecn, st.sysctl_syn_retries, st.sysctl_port_range || '-', st.sysctl_cc || '-') ],
 			[ _('DHCP 指纹'), 'VendorID="%s" | Hostname="%s" | Opt55="%s"'.format(
 				st.dhcp_vendorid || '-', st.dhcp_hostname || '-', st.dhcp_reqopts || '-') ],
-			[ _('DNS / NTP 防护'), '埋点屏蔽=%s | filter_aaaa=%s | 本机NTP=%s'.format(
-				st.dns_blocklist ? 'ON' : 'OFF', st.dns_filter_aaaa ? 'ON' : 'OFF', st.ntp_server ? 'ON' : 'OFF') ],
+			[ _('DNS / NTP / ICMP 防护'), '埋点屏蔽=%s | filter_aaaa=%s | filter_https=%s | 本机NTP=%s | 低TTL Ping阻断=%s'.format(
+				st.dns_blocklist ? 'ON' : 'OFF', st.dns_filter_aaaa ? 'ON' : 'OFF', st.dns_filter_https ? 'ON' : 'OFF',
+				st.ntp_server ? 'ON' : 'OFF', st.icmp_drop_low_ttl ? 'ON' : 'OFF') ],
+			[ _('智能业务分流 (nftset)'), '状态=%s | 游戏直通=%s IP | PC归口=%s | 手机归口=%s | 探测阻断=%s'.format(
+				st.dpi_split ? 'ON' : 'OFF', st.dpi_game_ips || 0, st.dpi_pc_ips || 0, st.dpi_mb_ips || 0, st.dpi_drop_ips || 0) ],
 			[ _('双终端策略路由'), 'WAN1(%s/%s) table1000=%s | WAN2(%s/%s) table1001=%s'.format(
 				st.wan_pc_dev || '-', st.wan_pc_ip || '-', st.table_1000_default ? 'OK' : 'NONE',
 				st.wan_mb_dev || '-', st.wan_mb_ip || '-', st.table_1001_default ? 'OK' : 'NONE') ],

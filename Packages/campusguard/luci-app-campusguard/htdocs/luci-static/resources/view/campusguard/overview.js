@@ -144,14 +144,21 @@ return view.extend({
 		o = s.taboption('protocol', form.Flag, 'dns_telemetry_block', _('屏蔽常见终端埋点与多设备特征域名'));
 		o.rmempty = false;
 
+		o = s.taboption('protocol', form.ListValue, 'dns_upstream_mode', _('DNS 上游解析模式'),
+			_('若学校有大量非 .edu.cn 的冷门校内域名，可切换为“校内兼容模式”直接走学校 DHCP DNS（同时保留埋点屏蔽、AAAA 过滤与游戏分流）。'));
+		o.value('doh', _('DoH 隐私分流模式（公网走 DoH，校园域名直连校内 DNS）'));
+		o.value('campus_dhcp', _('校内兼容模式（全部解析直连学校 DHCP DNS，冷门内网全兼容）'));
+		o.default = 'doh';
+
 		o = s.taboption('protocol', form.Flag, 'dns_campus_passthrough', _('放行学校 DHCP 下发 DNS 解析校园/认证域名'),
-			_('自动读取 WAN 口 DHCP 下发的校内 DNS，将 *.edu.cn 及常见校园认证域名直连校内 DNS 解析，防止开启 DoH 后无法访问校园网认证页或内网系统。'));
+			_('自动读取 WAN 口 DHCP 下发的校内 DNS 与 Option 15 搜索域，将 *.edu.cn 及常见校园认证域名直连校内 DNS 解析，防止开启 DoH 后无法访问校园网认证页或内网系统。'));
 		o.rmempty = false;
+		o.depends('dns_upstream_mode', 'doh');
 
 		o = s.taboption('protocol', form.DynamicList, 'custom_campus_domains', _('自定义走学校 DHCP DNS 的域名'),
-			_('若学校认证页或内网不是 .edu.cn 域名，可在此添加（如 portal.example.edu），自动转发至 WAN DHCP 下发的校内 DNS。'));
-		o.placeholder = 'portal.example.edu';
-		o.depends('dns_campus_passthrough', '1');
+			_('若学校认证页或内网不是 .edu.cn 域名，可在此添加（如 nnlgxy.cn），自动转发至 WAN DHCP 下发的校内 DNS。'));
+		o.placeholder = 'nnlgxy.cn';
+		o.depends({ dns_upstream_mode: 'doh', dns_campus_passthrough: '1' });
 
 		o = s.taboption('protocol', form.Flag, 'ntp_hijack', _('劫持局域网 UDP/123 NTP 同步到本机'));
 		o.rmempty = false;

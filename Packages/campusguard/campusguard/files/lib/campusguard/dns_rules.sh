@@ -16,6 +16,7 @@ cg_apply_dns_rules() {
 	local dpi_split="${5:-1}"
 	local campus_dns_pass="${6:-1}"
 	local wan_iface="${7:-wan}"
+	local dns_upstream_mode="${8:-doh}"
 	local changed_dhcp=0
 	local changed_sys=0
 
@@ -38,7 +39,30 @@ cg_apply_dns_rules() {
 		changed_dhcp=1
 	fi
 
-	if [ "$telemetry" = "1" ] || [ "$dpi_split" = "1" ] || [ "$campus_dns_pass" = "1" ]; then
+	if [ "$dns_upstream_mode" = "campus_dhcp" ]; then
+		if [ -x /etc/init.d/https-dns-proxy ]; then
+			/etc/init.d/https-dns-proxy stop >/dev/null 2>&1 || true
+			/etc/init.d/https-dns-proxy disable >/dev/null 2>&1 || true
+		fi
+		if [ "$(uci -q get dhcp.@dnsmasq[0].noresolv)" != "0" ]; then
+			uci set dhcp.@dnsmasq[0].noresolv='0'
+			changed_dhcp=1
+		fi
+		local srv
+		for srv in 127.0.0.1#5053 127.0.0.1#5054; do
+			if uci -q get dhcp.@dnsmasq[0].server | grep -qw "$srv"; then
+				uci -q del_list "dhcp.@dnsmasq[0].server=${srv}" || true
+				changed_dhcp=1
+			fi
+		done
+	else
+		if [ -x /etc/init.d/https-dns-proxy ] && ! pidof https-dns-proxy >/dev/null 2>&1; then
+			/etc/init.d/https-dns-proxy enable >/dev/null 2>&1 || true
+			/etc/init.d/https-dns-proxy start >/dev/null 2>&1 || true
+		fi
+	fi
+
+	if [ "$telemetry" = "1" ] || [ "$dpi_split" = "1" ] || { [ "$dns_upstream_mode" = "doh" ] && [ "$campus_dns_pass" = "1" ]; }; then
 		local tmpf="/tmp/campusguard-dns.tmp"
 		: > "$tmpf"
 		if [ "$telemetry" = "1" ]; then
@@ -118,7 +142,7 @@ EOF
 			config_list_foreach main custom_drop_udp_domains _cg_emit_uci_drop_dom
 		fi
 
-		if [ "$campus_dns_pass" = "1" ]; then
+		if [ "$dns_upstream_mode" = "doh" ] && [ "$campus_dns_pass" = "1" ]; then
 			local wan_dns_list="" valid_dns="" d_ip
 			network_flush_cache
 			network_get_dnsserver wan_dns_list "$wan_iface" 2>/dev/null || true
@@ -135,6 +159,20 @@ EOF
 				for d_ip in $valid_dns; do
 					for c_dom in edu.cn drcom.cn srun.com ruijie.com.cn eportal.cn; do
 						echo "server=/${c_dom}/${d_ip}" >> "$tmpf"
+					done
+				done
+				# Auto-detect DHCP Option 15 search/domain suffixes issued by school DHCP
+				local rfile search_doms s_dom
+				for rfile in /tmp/resolv.conf.d/resolv.conf.auto /tmp/resolv.conf.auto; do
+					[ -r "$rfile" ] || continue
+					search_doms="$(awk '/^(search|domain)[[:space:]]+/ {for(i=2;i<=NF;i++) print $i}' "$rfile" | sort -u)"
+					for s_dom in $search_doms; do
+						s_dom="$(printf '%s' "$s_dom" | sed 's/^\*\.//; s/\.$//')"
+						case "$s_dom" in ""|lan|local|localdomain|arpa|home.arpa) continue ;; esac
+						printf '%s' "$s_dom" | grep -qE '^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$' || continue
+						for d_ip in $valid_dns; do
+							echo "server=/${s_dom}/${d_ip}" >> "$tmpf"
+						done
 					done
 				done
 				_cg_emit_uci_campus_dom() {

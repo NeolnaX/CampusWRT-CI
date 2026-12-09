@@ -3,12 +3,14 @@
 # Runtime DNS telemetry blocklist & DoH/AAAA hygiene (writes only to /tmp)
 
 CG_DNS_CONF="/tmp/dnsmasq.d/campusguard.conf"
+CG_CUSTOM_GAME_DOMAINS="/etc/campusguard/custom_game_domains.list"
 
 cg_apply_dns_rules() {
 	local mode="$1"
 	local telemetry="$2"
 	local filter_aaaa="$3"
 	local ntp_hijack="$4"
+	local dpi_split="${5:-1}"
 	local changed_dhcp=0
 	local changed_sys=0
 
@@ -19,21 +21,30 @@ cg_apply_dns_rules() {
 		changed_dhcp=1
 	fi
 
-	local cur_aaaa
+	local cur_aaaa cur_https
 	cur_aaaa="$(uci -q get dhcp.@dnsmasq[0].filter_aaaa)"
 	if [ "$cur_aaaa" != "$filter_aaaa" ]; then
 		uci set "dhcp.@dnsmasq[0].filter_aaaa=${filter_aaaa}"
 		changed_dhcp=1
 	fi
+	cur_https="$(uci -q get dhcp.@dnsmasq[0].filter_https)"
+	if [ "$cur_https" != "0" ]; then
+		uci set dhcp.@dnsmasq[0].filter_https='0'
+		changed_dhcp=1
+	fi
 
-	if [ "$telemetry" = "1" ]; then
+	if [ "$telemetry" = "1" ] || [ "$dpi_split" = "1" ]; then
 		local tmpf="/tmp/campusguard-dns.tmp"
-		cat > "$tmpf" <<'EOF'
+		: > "$tmpf"
+		if [ "$telemetry" = "1" ]; then
+			cat >> "$tmpf" <<'EOF'
 # CampusGuard anti-telemetry & sharing-probe blocklist
 address=/android.bugly.qq.com/0.0.0.0
 address=/mobilelog.upqzfile.com/0.0.0.0
 address=/dig.bdurl.net/0.0.0.0
 address=/live-play.acgvideo.com/0.0.0.0
+address=/opaddin.example/0.0.0.0
+address=/dns.google/8.8.8.8
 address=/btrace.qq.com/0.0.0.1
 address=/rs1.qq.com/0.0.0.1
 address=/rs2.qq.com/0.0.0.1
@@ -44,13 +55,64 @@ server=/in-addr.arpa/
 server=/ip6.arpa/
 server=/ipv4only.arpa/
 EOF
-		if [ "$mode" = "single_mb" ]; then
-			cat >> "$tmpf" <<'EOF'
+			if [ "$mode" = "single_mb" ]; then
+				cat >> "$tmpf" <<'EOF'
 address=/www.msftncsi.com/131.107.255.255
 address=/dns.msftncsi.com/131.107.255.255
 address=/www.msftconnecttest.com/2.19.198.170
 EOF
+			fi
 		fi
+
+		if [ "$dpi_split" = "1" ]; then
+			cat >> "$tmpf" <<'EOF'
+# CampusGuard DPI-style nftset traffic classification (mirrors dpimark.ko)
+# 1. Game patch/resource CDNs & game servers -> bypass UARF userspace NFQUEUE/UA truncation (L3 TTL/IPID stays active)
+nftset=/down.qq.com/down-update.qq.com/downv6.qq.com/dldir1.qq.com/dnet.mb.qq.com/4#inet#campusguard#game_cdn_ips
+nftset=/dlied4.myapp.com/dlied5.myapp.com/dlied5sdk.myapp.com/sqdd.myapp.com/4#inet#campusguard#game_cdn_ips
+nftset=/gcloudsdk.com/gcloud.qq.com/smoba.qq.com/tcdnos.com/igame.qq.com/ingame.qq.com/tgpa.qq.com/4#inet#campusguard#game_cdn_ips
+nftset=/wegame.com.cn/anticheatexpert.com/pvp.ingame.qq.com/4#inet#campusguard#game_cdn_ips
+nftset=/biligame.net/biligame.com/manjuu.com/biliapi.net/4#inet#campusguard#game_cdn_ips
+nftset=/steamcontent.com/steamstatic.com/steamgames.com/4#inet#campusguard#game_cdn_ips
+nftset=/mihoyo.com/yuanshen.com/hypergryph.com/kurogames.com/nie.netease.com/gdl.netease.com/4#inet#campusguard#game_cdn_ips
+# 2. High-risk telemetry / PCDN probe UDP endpoints -> DROP in forward_guard
+nftset=/udpolimenew.baidu.com/iceudpstat.qq.com/smw.ssad.qq.com/mi.gdt.qq.com/4#inet#campusguard#dpi_drop_udp_ips
+EOF
+			if [ "$mode" = "dual_split" ]; then
+				cat >> "$tmpf" <<'EOF'
+# 3. Dual-WAN OS domain pinning (prevents cross-OS fingerprint leakage between PC WAN1 & Mobile WAN2)
+nftset=/msftconnecttest.com/msftncsi.com/windowsupdate.com/update.microsoft.com/dl.delivery.mp.microsoft.com/officecdn.microsoft.com/4#inet#campusguard#pc_only_ips
+nftset=/icloud.com/apple.com/miui.com/hicloud.com/heytapmobi.com/heytapmobile.com/vivo.com.cn/samsungcloud.com/4#inet#campusguard#mobile_only_ips
+EOF
+			fi
+			if [ -f "$CG_CUSTOM_GAME_DOMAINS" ]; then
+				while IFS= read -r dom; do
+					dom="$(printf '%s' "$dom" | sed 's/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
+					[ -n "$dom" ] || continue
+					printf '%s' "$dom" | grep -qE '^[A-Za-z0-9.-]+$' || continue
+					echo "nftset=/${dom}/4#inet#campusguard#game_cdn_ips" >> "$tmpf"
+				done < "$CG_CUSTOM_GAME_DOMAINS"
+			fi
+
+			_cg_emit_uci_game_dom() {
+				local dom="$1"
+				dom="$(printf '%s' "$dom" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+				[ -n "$dom" ] || return 0
+				printf '%s' "$dom" | grep -qE '^[A-Za-z0-9.-]+$' || return 0
+				echo "nftset=/${dom}/4#inet#campusguard#game_cdn_ips" >> "$tmpf"
+			}
+			_cg_emit_uci_drop_dom() {
+				local dom="$1"
+				dom="$(printf '%s' "$dom" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+				[ -n "$dom" ] || return 0
+				printf '%s' "$dom" | grep -qE '^[A-Za-z0-9.-]+$' || return 0
+				echo "nftset=/${dom}/4#inet#campusguard#dpi_drop_udp_ips" >> "$tmpf"
+			}
+			config_load campusguard
+			config_list_foreach main custom_game_domains _cg_emit_uci_game_dom
+			config_list_foreach main custom_drop_udp_domains _cg_emit_uci_drop_dom
+		fi
+
 		if [ ! -f "$CG_DNS_CONF" ] || ! cmp -s "$tmpf" "$CG_DNS_CONF"; then
 			mv -f "$tmpf" "$CG_DNS_CONF"
 			changed_dhcp=1
@@ -69,10 +131,20 @@ EOF
 		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 	fi
 
-	# Enable local NTP server when NTP hijack is enabled so udp/123 redirect succeeds
+	# Enable local NTP server and strip default *.openwrt.pool.ntp.org fingerprint
 	if [ "$ntp_hijack" = "1" ]; then
 		if [ "$(uci -q get system.ntp.enable_server)" != "1" ]; then
 			uci set system.ntp.enable_server='1'
+			changed_sys=1
+		fi
+		local cur_ntp
+		cur_ntp="$(uci -q get system.ntp.server)"
+		if printf '%s' "$cur_ntp" | grep -q 'openwrt\.pool\.ntp\.org'; then
+			uci -q delete system.ntp.server
+			uci add_list system.ntp.server='time.windows.com'
+			uci add_list system.ntp.server='cn.pool.ntp.org'
+			uci add_list system.ntp.server='ntp.aliyun.com'
+			uci add_list system.ntp.server='ntp.tencent.com'
 			changed_sys=1
 		fi
 	fi

@@ -33,11 +33,13 @@ if [ "$INTERFACE" = "$wan_pc" ] || [ "$INTERFACE" = "$wan_mb" ]; then
 	config_get_bool tracert main tracert_passthrough 1
 	config_get_bool dscp_zero main dscp_zero 1
 	config_get_bool icmp_filter main icmp_filter 1
+	config_get_bool icmp_drop_low_ttl main icmp_drop_low_ttl 0
 	config_get_bool dns_hijack main dns_hijack 1
 	config_get_bool dns_block_tcp53 main dns_block_tcp53 1
 	config_get_bool ntp_hijack main ntp_hijack 1
 	config_get_bool block_quic main block_quic 0
 	config_get_bool ipv6_guard main ipv6_guard 1
+	config_get_bool dpi_split main dpi_split 1
 	config_get_bool ua_enabled main ua_enabled 1
 	config_get_bool ipid_enabled main ipid_enabled 1
 	config_get_bool ebpf_offload main ebpf_offload 1
@@ -77,7 +79,7 @@ if [ "$INTERFACE" = "$wan_pc" ] || [ "$INTERFACE" = "$wan_mb" ]; then
 		"$mode" "$ttl_enabled" "$ttl_value" "$tracert" "$dscp_zero" "$icmp_filter" \
 		"$dns_hijack" "$dns_block_tcp53" "$ntp_hijack" "$block_quic" "$ipv6_guard" \
 		"$wan_pc" "$wan_mb" "$pc_ttl_thresh" "$ua_enabled" "$pc_q_spec" "$mb_q_spec" \
-		"$dhcp_classify" "$per_packet_l3" "$desync_inject" "$uarf_active"
+		"$dhcp_classify" "$per_packet_l3" "$desync_inject" "$uarf_active" "$dpi_split" "$icmp_drop_low_ttl"
 
 	# Only start/reload full service if uarf-core is not running yet (e.g. WAN came up late on boot)
 	if ! pidof uarf-core >/dev/null 2>&1; then

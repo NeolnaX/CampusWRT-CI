@@ -12,6 +12,8 @@ config main 'main'
 	option ebpf_offload '1'
 	option dscp_zero '1'
 	option icmp_filter '1'
+	# Strict mode: drop LAN ICMP echo-request with TTL < 70 (prevents mobile/Linux ping leak in PC disguise)
+	option icmp_drop_low_ttl '0'
 	# L7 UA Rewriting & DPI Desync (via UARF: NeolnaX/ua2f-rs)
 	option ua_enabled '1'
 	# UA Mode: custom (use pc_ua/mb_ua templates) | f_fill (zero-fingerprint equal-length 'F' fill)
@@ -32,6 +34,8 @@ config main 'main'
 	# Keep QUIC (UDP/443) allowed by default so mobile game CDN downloaders (e.g. Tencent GCloud/Puffer, Bilibili) do not stall
 	option block_quic '0'
 	option ipv6_guard '1'
+	# Domain-based nftset DPI traffic split (game CDN UARF bypass + dual-WAN OS pinning + probe UDP drop)
+	option dpi_split '1'
 	# Safety for ARM HWNAT / Software Flow Offloading
 	option disable_flow_offload '1'
 	# DHCP Fingerprint: windows | android | none

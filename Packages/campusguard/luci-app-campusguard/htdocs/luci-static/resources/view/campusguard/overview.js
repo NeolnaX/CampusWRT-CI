@@ -154,6 +154,24 @@ return view.extend({
 		o = s.taboption('protocol', form.Flag, 'ipv6_guard', _('阻断 LAN IPv6 转发防多终端泄漏'));
 		o.rmempty = false;
 
+		o = s.taboption('protocol', form.Flag, 'icmp_drop_low_ttl', _('严格模式：丢弃 LAN 低 TTL (TTL<70) Ping 包'),
+			_('默认关闭。单端伪装 Windows PC 时开启，可阻止手机/Linux 终端的 ICMP Ping 暴露原始低 TTL 特征。'));
+		o.rmempty = false;
+
+		o = s.taboption('protocol', form.Flag, 'dpi_split', _('启用智能业务域名分流（nftset）'),
+			_('游戏热更/下载 CDN（王者、碧蓝航线、Steam、米哈游等）直通绕过用户态 UA 改写（保留 L3 防检测）；双终端模式下按 Windows/手机系统域名防串线；阻断高危探测 UDP。'));
+		o.rmempty = false;
+
+		o = s.taboption('protocol', form.DynamicList, 'custom_game_domains', _('自定义游戏 / 下载直通域名'),
+			_('填入需要绕过用户态 HTTP UA 改写的游戏热更或下载域名（如 down.example.com），解析出的 IP 自动写入 @game_cdn_ips。'));
+		o.placeholder = 'down.example.com';
+		o.depends('dpi_split', '1');
+
+		o = s.taboption('protocol', form.DynamicList, 'custom_drop_udp_domains', _('自定义高危探测 UDP 阻断域名'),
+			_('填入需要丢弃出站 UDP 的埋点/探测域名，解析出的 IP 自动写入 @dpi_drop_udp_ips。'));
+		o.placeholder = 'probe.example.com';
+		o.depends('dpi_split', '1');
+
 		o = s.taboption('dhcp', form.ListValue, 'dhcp_fingerprint', _('主 WAN DHCP 客户端指纹'));
 		o.value('windows', _('Windows PC (MSFT 5.0 + Win Option 55)'));
 		o.value('android', _('Android 手机 (android-dhcp-16 + Android Option 55)'));

@@ -71,6 +71,8 @@ cg_apply_nft_rules() {
 	local per_packet_l3="${19:-1}"
 	local desync_inject="${20:-0}"
 	local uarf_active="${21:-1}"
+	local dpi_split="${22:-1}"
+	local icmp_drop_low_ttl="${23:-0}"
 
 	network_flush_cache
 	local lan_dev lan_ip lan_net wan_pc_dev wan_mb_dev wan_pc_ip wan_mb_ip
@@ -197,6 +199,27 @@ cg_apply_nft_rules() {
 		echo "        type ether_addr"
 		[ -n "$banned_mac_elems" ] && echo "        elements = { $banned_mac_elems }"
 		echo "    }"
+		# Dynamic dnsmasq nftset sets for DPI-style traffic classification (mirrors dpimark.ko)
+		echo "    set game_cdn_ips {"
+		echo "        type ipv4_addr"
+		echo "        flags timeout"
+		echo "        timeout 24h"
+		echo "    }"
+		echo "    set pc_only_ips {"
+		echo "        type ipv4_addr"
+		echo "        flags timeout"
+		echo "        timeout 24h"
+		echo "    }"
+		echo "    set mobile_only_ips {"
+		echo "        type ipv4_addr"
+		echo "        flags timeout"
+		echo "        timeout 24h"
+		echo "    }"
+		echo "    set dpi_drop_udp_ips {"
+		echo "        type ipv4_addr"
+		echo "        flags timeout"
+		echo "        timeout 24h"
+		echo "    }"
 
 		# 1. Early PREROUTING ban + classification (BEFORE routing & dstnat)
 		echo "    chain prerouting_classify {"
@@ -212,12 +235,17 @@ cg_apply_nft_rules() {
 			# Priority 1: Manual per-client routing overrides
 			echo "        ct mark & 0xf0000000 == 0 ip saddr @manual_pc_ips ct mark set ct mark & 0x0fffffff | 0x10000000"
 			echo "        ct mark & 0xf0000000 == 0 ip saddr @manual_mb_ips ct mark set ct mark & 0x0fffffff | 0x20000000"
-			# Priority 2: Dynamic DHCP Option 60 / Hostname fingerprints (handles macOS/Linux TTL=64 laptops)
+			# Priority 2: Domain-based OS fingerprint pinning (prevents Windows/Mobile OS domains leaking onto the opposite WAN)
+			if [ "$dpi_split" = "1" ]; then
+				echo "        ct mark & 0xf0000000 == 0 ip daddr @pc_only_ips ct mark set ct mark & 0x0fffffff | 0x10000000"
+				echo "        ct mark & 0xf0000000 == 0 ip daddr @mobile_only_ips ct mark set ct mark & 0x0fffffff | 0x20000000"
+			fi
+			# Priority 3: Dynamic DHCP Option 60 / Hostname fingerprints (handles macOS/Linux TTL=64 laptops)
 			if [ "$dhcp_classify" = "1" ]; then
 				echo "        ct mark & 0xf0000000 == 0 ip saddr @dhcp_pc_ips ct mark set ct mark & 0x0fffffff | 0x10000000"
 				echo "        ct mark & 0xf0000000 == 0 ip saddr @dhcp_mb_ips ct mark set ct mark & 0x0fffffff | 0x20000000"
 			fi
-			# Priority 3: Fallback original-TTL classification
+			# Priority 4: Fallback original-TTL classification
 			echo "        ct mark & 0xf0000000 == 0 ip ttl <= $pc_ttl_thresh ct mark set ct mark & 0x0fffffff | 0x20000000"
 			echo "        ct mark & 0xf0000000 == 0 ip ttl > $pc_ttl_thresh ct mark set ct mark & 0x0fffffff | 0x10000000"
 			echo "        meta mark set meta mark & 0x0fffffff | ct mark & 0xf0000000"
@@ -236,6 +264,7 @@ cg_apply_nft_rules() {
 		fi
 		if [ "$ntp_hijack" = "1" ]; then
 			echo "        iifname \"$lan_dev\" udp dport 123 redirect to :123"
+			echo "        iifname \"ppp*\" udp dport 123 redirect to :123"
 		fi
 		echo "    }"
 
@@ -259,6 +288,10 @@ cg_apply_nft_rules() {
 		if [ "$block_quic" = "1" ]; then
 			echo "        iifname \"$lan_dev\" udp dport 443 reject"
 		fi
+		if [ "$dpi_split" = "1" ]; then
+			# Drop high-risk telemetry/PCDN UDP endpoints (mirrors dpimark.ko 0x200 -> DROP)
+			echo "        iifname \"$lan_dev\" meta l4proto udp ip daddr @dpi_drop_udp_ips counter drop"
+		fi
 		if [ "$dns_block_tcp53" = "1" ]; then
 			echo "        iifname \"$lan_dev\" tcp dport { 53, 853 } reject with tcp reset"
 		fi
@@ -268,6 +301,9 @@ cg_apply_nft_rules() {
 		if [ "$icmp_filter" = "1" ]; then
 			echo "        oifname != \"$lan_dev\" icmp type destination-unreachable icmp code frag-needed accept"
 			echo "        oifname != \"$lan_dev\" icmp type { destination-unreachable, redirect } drop"
+		fi
+		if [ "$icmp_drop_low_ttl" = "1" ]; then
+			echo "        iifname \"$lan_dev\" icmp type echo-request ip ttl < 70 counter drop"
 		fi
 		echo "    }"
 
@@ -301,6 +337,10 @@ cg_apply_nft_rules() {
 			echo "        tcp dport 22 return"
 			echo "        ip daddr { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 255.255.255.255 } return"
 			echo "        ip6 daddr { ::1/128, fc00::/7, fe80::/10, ff00::/8 } return"
+			# Bypass userspace NFQUEUE/UA rewriting for known game patch CDNs & game servers (L3 eBPF IPID & postrouting_mangle TTL/DSCP remain active)
+			if [ "$dpi_split" = "1" ]; then
+				echo "        ip daddr @game_cdn_ips counter return"
+			fi
 			# In pure-UA mode (or when eBPF TCX handles L3 IPID), skip confirmed non-HTTP flows (ct mark lower bits == 43)
 			[ "$per_packet_l3" = "0" ] && echo "        meta l4proto tcp ct direction original ct mark & 0x0fffffff == 43 return"
 			if [ "$mode" = "dual_split" ]; then
@@ -323,7 +363,7 @@ cg_apply_nft_rules() {
 		fi
 		if [ "$ttl_enabled" = "1" ]; then
 			local ttl_cond=""
-			[ "$tracert" = "1" ] && ttl_cond="ip ttl > 32 "
+			[ "$tracert" = "1" ] && ttl_cond="ip ttl > 32 ip ttl < 250 "
 			if [ "$mode" = "dual_split" ]; then
 				[ -n "$wan_pc_dev" ] && echo "        oifname \"$wan_pc_dev\" ${ttl_cond}ip ttl set 128"
 				[ -n "$wan_mb_dev" ] && echo "        oifname \"$wan_mb_dev\" ${ttl_cond}ip ttl set 64"

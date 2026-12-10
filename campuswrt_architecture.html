@@ -1565,7 +1565,7 @@ const STAGES = {
     rules: [
       "单 IP KB/s 级 limit rate over 限速与禁网二次兜底",
       "精准丢弃命中 @dpi_drop_udp_ips 的校园网防共享探测 UDP 流量；block_quic 默认为 0 保障现代应用",
-      "ipv6_guard 使用 reject with icmpv6 adm-prohibited 令终端毫秒级回退 IPv4（避免静默丢包卡顿）",
+      "ipv6_guard 使用 reject with icmpv6 admin-prohibited 令终端毫秒级回退 IPv4（避免静默丢包卡顿）",
       "ICMP 显式放行 frag-needed (保护路径 MTU 发现)，仅丢弃 destination-unreachable / redirect；可选丢弃低 TTL (<70) ICMP"
     ]
   },

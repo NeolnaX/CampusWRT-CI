@@ -389,7 +389,7 @@ cg_apply_nft_rules() {
 			echo "        iifname \"$lan_dev\" tcp dport { 53, 853 } reject with tcp reset"
 		fi
 		if [ "$ipv6_guard" = "1" ]; then
-			echo "        iifname \"$lan_dev\" meta nfproto ipv6 reject with icmpv6 adm-prohibited"
+			echo "        iifname \"$lan_dev\" meta nfproto ipv6 reject with icmpv6 admin-prohibited"
 		fi
 		if [ "$icmp_filter" = "1" ]; then
 			echo "        oifname != \"$lan_dev\" icmp type destination-unreachable icmp code frag-needed accept"

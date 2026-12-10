@@ -73,6 +73,7 @@ WAN_REQ="$(uci -q get "network.${WAN_PC_IFACE}.reqopts" || true)"
 
 DNS_CONF=0
 [ -f /tmp/dnsmasq.d/campusguard.conf ] && DNS_CONF=1
+DNS_BLOCK_HTTPDNS="$(uci -q get campusguard.main.dns_block_httpdns || echo 1)"
 FILTER_AAAA="$(uci -q get dhcp.@dnsmasq[0].filter_aaaa || echo 0)"
 FILTER_HTTPS="$(uci -q get dhcp.@dnsmasq[0].filter_https || echo 0)"
 NTP_SRV="$(uci -q get system.ntp.enable_server || echo 0)"
@@ -150,6 +151,7 @@ if [ "$JSON_OUT" -eq 1 ]; then
   "dhcp_hostname": "${WAN_HOST:-none}",
   "dhcp_reqopts": "${WAN_REQ:-none}",
   "dns_blocklist": $DNS_CONF,
+  "dns_block_httpdns": ${DNS_BLOCK_HTTPDNS:-1},
   "dns_filter_aaaa": ${FILTER_AAAA:-0},
   "dns_filter_https": ${FILTER_HTTPS:-0},
   "ntp_server": ${NTP_SRV:-0},
@@ -179,6 +181,6 @@ echo "WAN PC      : iface=$WAN_PC_IFACE dev=${WAN_PC_DEV:-none} ip=${WAN_PC_IP:-
 echo "WAN Mobile  : iface=$WAN_MB_IFACE dev=${WAN_MB_DEV:-none} ip=${WAN_MB_IP:-none} table1001_default=$T1001_DEF"
 echo "DHCP Spoof  : vendorid='${WAN_VID:-none}' hostname='${WAN_HOST:-none}'"
 echo "DHCP Opt55  : ${WAN_REQ:-none}"
-echo "DNS / NTP   : blocklist=$DNS_CONF | filter_aaaa=$FILTER_AAAA | filter_https=$FILTER_HTTPS | ntp_server=$NTP_SRV"
+echo "DNS / NTP   : blocklist=$DNS_CONF | httpdns_block=$DNS_BLOCK_HTTPDNS | filter_aaaa=$FILTER_AAAA | filter_https=$FILTER_HTTPS | ntp_server=$NTP_SRV"
 echo "WAN Capture : $CAP_SUMMARY"
 echo "=========================================================="

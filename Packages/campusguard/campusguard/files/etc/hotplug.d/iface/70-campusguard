@@ -37,6 +37,7 @@ if [ "$INTERFACE" = "$wan_pc" ] || [ "$INTERFACE" = "$wan_mb" ]; then
 	config_get_bool icmp_drop_low_ttl main icmp_drop_low_ttl 0
 	config_get_bool dns_hijack main dns_hijack 1
 	config_get_bool dns_block_tcp53 main dns_block_tcp53 1
+	config_get_bool dns_block_httpdns main dns_block_httpdns 1
 	config_get_bool dns_filter_aaaa main dns_filter_aaaa 1
 	config_get_bool dns_telemetry_block main dns_telemetry_block 1
 	config_get dns_upstream_mode main dns_upstream_mode "doh"
@@ -92,10 +93,10 @@ if [ "$INTERFACE" = "$wan_pc" ] || [ "$INTERFACE" = "$wan_mb" ]; then
 		"$dns_hijack" "$dns_block_tcp53" "$ntp_hijack" "$block_quic" "$ipv6_guard" \
 		"$wan_pc" "$wan_mb" "$pc_ttl_thresh" "$ua_enabled" "$pc_q_spec" "$mb_q_spec" \
 		"$dhcp_classify" "$per_packet_l3" "$desync_inject" "$uarf_active" "$dpi_split" "$icmp_drop_low_ttl" "$desync_reorder" \
-		"$flow_offload_mode" "$flow_offload_min_bytes"
+		"$flow_offload_mode" "$flow_offload_min_bytes" "$dns_block_httpdns"
 
 	# Sync school DHCP-assigned DNS into dnsmasq rules if WAN DNS changed (no-op via cmp -s when unchanged)
-	cg_apply_dns_rules "$mode" "$dns_telemetry_block" "$dns_filter_aaaa" "$ntp_hijack" "$dpi_split" "$dns_campus_passthrough" "$wan_pc" "$dns_upstream_mode"
+	cg_apply_dns_rules "$mode" "$dns_telemetry_block" "$dns_filter_aaaa" "$ntp_hijack" "$dpi_split" "$dns_campus_passthrough" "$wan_pc" "$dns_upstream_mode" "$dns_block_httpdns"
 
 	# Only start/reload full service if uarf-core is not running yet (e.g. WAN came up late on boot)
 	if ! pidof uarf-core >/dev/null 2>&1; then

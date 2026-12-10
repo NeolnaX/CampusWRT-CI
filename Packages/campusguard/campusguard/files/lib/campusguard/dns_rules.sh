@@ -17,6 +17,7 @@ cg_apply_dns_rules() {
 	local campus_dns_pass="${6:-1}"
 	local wan_iface="${7:-wan}"
 	local dns_upstream_mode="${8:-doh}"
+	local block_httpdns="${9:-1}"
 	local changed_dhcp=0
 	local changed_sys=0
 
@@ -62,7 +63,7 @@ cg_apply_dns_rules() {
 		fi
 	fi
 
-	if [ "$telemetry" = "1" ] || [ "$dpi_split" = "1" ] || { [ "$dns_upstream_mode" = "doh" ] && [ "$campus_dns_pass" = "1" ]; }; then
+	if [ "$telemetry" = "1" ] || [ "$block_httpdns" = "1" ] || [ "$dpi_split" = "1" ] || { [ "$dns_upstream_mode" = "doh" ] && [ "$campus_dns_pass" = "1" ]; }; then
 		local tmpf="/tmp/campusguard-dns.tmp"
 		: > "$tmpf"
 		if [ "$telemetry" = "1" ]; then
@@ -71,9 +72,7 @@ cg_apply_dns_rules() {
 address=/android.bugly.qq.com/0.0.0.0
 address=/mobilelog.upqzfile.com/0.0.0.0
 address=/dig.bdurl.net/0.0.0.0
-address=/live-play.acgvideo.com/0.0.0.0
 address=/opaddin.example/0.0.0.0
-address=/dns.google/8.8.8.8
 address=/btrace.qq.com/0.0.0.1
 address=/rs1.qq.com/0.0.0.1
 address=/rs2.qq.com/0.0.0.1
@@ -93,17 +92,74 @@ EOF
 			fi
 		fi
 
+		if [ "$block_httpdns" = "1" ]; then
+			cat >> "$tmpf" <<'EOF'
+# CampusGuard HttpDNS / client-DoH / Private-Relay bypass guard (NXDOMAIN forces fallback to router dnsmasq)
+# Browser & OS DoH/Relay canary domains
+address=/use-application-dns.net/
+address=/mask.icloud.com/
+address=/mask-h2.icloud.com/
+# Public DoH bootstrap domains (router https-dns-proxy uses IP URLs + bootstrap_dns, unaffected)
+address=/dns.google/
+address=/dns.google.com/
+address=/cloudflare-dns.com/
+address=/one.one.one.one/
+address=/mozilla.cloudflare-dns.com/
+address=/dns.quad9.net/
+address=/dns.adguard.com/
+address=/dns.adguard-dns.com/
+address=/doh.opendns.com/
+address=/dns.nextdns.io/
+address=/dns.alidns.com/
+address=/doh.pub/
+address=/sm2.doh.pub/
+address=/dot.pub/
+address=/dns.pub/
+address=/doh.360.cn/
+# App HttpDNS endpoints
+address=/httpdns.aliyuncs.com/
+address=/httpdns-api.aliyuncs.com/
+address=/httpdns.danuoyi.tbcache.com/
+address=/httpdns.alicdn.com/
+address=/httpdns.baidu.com/
+address=/httpsdns.baidu.com/
+address=/httpdns.baidubce.com/
+address=/httpdns.bcelive.com/
+address=/httpdns.volcengineapi.com/
+address=/httpdns.n.netease.com/
+address=/httpdns.music.163.com/
+address=/httpdns.bilivideo.com/
+address=/httpdns.meituan.com/
+address=/httpdns.jd.com/
+address=/httpdns.c.cdnhwc2.com/
+address=/kuaishou.httpdns.pro/
+address=/httpdns.mi.com/
+address=/httpdns.cal.miui.com/
+address=/httpdns.platform.dbankcloud.com/
+address=/httpdns.push.oppomobile.com/
+address=/httpdns.ocloud.oppomobile.com/
+address=/httpdns.vivo.com.cn/
+EOF
+		fi
+
 		if [ "$dpi_split" = "1" ]; then
 			cat >> "$tmpf" <<'EOF'
 # CampusGuard DPI-style nftset traffic classification (mirrors dpimark.ko)
-# 1. Game patch/resource CDNs & game servers -> bypass UARF userspace NFQUEUE/UA truncation (L3 TTL/IPID stays active)
+# 1. Game patch/resource CDNs, storefronts, anti-cheat & game servers -> bypass UARF NFQUEUE & fast-path flowtable (L3 TTL/IPID stays active)
 nftset=/down.qq.com/down-update.qq.com/downv6.qq.com/dldir1.qq.com/dnet.mb.qq.com/4#inet#campusguard#game_cdn_ips
 nftset=/dlied4.myapp.com/dlied5.myapp.com/dlied5sdk.myapp.com/sqdd.myapp.com/4#inet#campusguard#game_cdn_ips
 nftset=/gcloudsdk.com/gcloud.qq.com/smoba.qq.com/tcdnos.com/igame.qq.com/ingame.qq.com/tgpa.qq.com/4#inet#campusguard#game_cdn_ips
-nftset=/wegame.com.cn/anticheatexpert.com/pvp.ingame.qq.com/4#inet#campusguard#game_cdn_ips
+nftset=/wegame.com.cn/anticheatexpert.com/pvp.ingame.qq.com/val.qq.com/4#inet#campusguard#game_cdn_ips
 nftset=/biligame.net/biligame.com/manjuu.com/biliapi.net/4#inet#campusguard#game_cdn_ips
-nftset=/steamcontent.com/steamstatic.com/steamgames.com/4#inet#campusguard#game_cdn_ips
-nftset=/mihoyo.com/yuanshen.com/hypergryph.com/kurogames.com/nie.netease.com/gdl.netease.com/4#inet#campusguard#game_cdn_ips
+nftset=/steamcontent.com/steamstatic.com/steamgames.com/steampowered.com/steamcommunity.com/valve.net/steamserver.net/4#inet#campusguard#game_cdn_ips
+nftset=/mihoyo.com/yuanshen.com/hoyoverse.com/starrails.com/zenlesszonezero.com/mhyurl.cn/4#inet#campusguard#game_cdn_ips
+nftset=/hypergryph.com/kurogames.com/nie.netease.com/gdl.netease.com/papegames.com/lilithgames.com/seasungames.com/4#inet#campusguard#game_cdn_ips
+nftset=/perfectworld.com/pwrd.com/taptap.cn/taptap.com/4399.com/4#inet#campusguard#game_cdn_ips
+nftset=/riotgames.com/riotcdn.net/pvp.net/rgpub.io/lolesports.com/4#inet#campusguard#game_cdn_ips
+nftset=/epicgames.com/epicgames.dev/unrealengine.com/easy.ac/4#inet#campusguard#game_cdn_ips
+nftset=/battle.net/blizzard.com/battlenet.com.cn/blzstatic.cn/4#inet#campusguard#game_cdn_ips
+nftset=/ea.com/origin.com/ubisoft.com/ubi.com/rockstargames.com/battleye.com/4#inet#campusguard#game_cdn_ips
+nftset=/playstation.net/playstation.com/sonyentertainmentnetwork.com/xboxlive.com/xbox.com/nintendo.net/nintendo.com/nintendowifi.net/4#inet#campusguard#game_cdn_ips
 # 2. High-risk telemetry / PCDN probe UDP endpoints -> DROP in forward_guard
 nftset=/udpolimenew.baidu.com/iceudpstat.qq.com/smw.ssad.qq.com/mi.gdt.qq.com/4#inet#campusguard#dpi_drop_udp_ips
 EOF

@@ -149,6 +149,10 @@ return view.extend({
 		o = s.taboption('protocol', form.Flag, 'dns_block_tcp53', _('阻断局域网 TCP/53 与 DoT(853) 绕行'));
 		o.rmempty = false;
 
+		o = s.taboption('protocol', form.Flag, 'dns_block_httpdns', _('阻断 App HttpDNS 与公共 DoH 绕行'),
+			_('向常见 App HttpDNS 及浏览器/系统 DoH 引导域名返回 NXDOMAIN，并即时拒绝局域网直连公共 DNS 80/443，强制回退至路由器本地 dnsmasq（不影响路由器自身 DoH 上游）。'));
+		o.rmempty = false;
+
 		o = s.taboption('protocol', form.Flag, 'dns_filter_aaaa', _('过滤 AAAA (IPv6) DNS 解析'));
 		o.rmempty = false;
 
@@ -186,7 +190,7 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.taboption('protocol', form.Flag, 'dpi_split', _('启用智能业务域名分流（nftset）'),
-			_('游戏热更/下载 CDN（王者、碧蓝航线、Steam、米哈游等）直通绕过用户态 UA 改写（保留 L3 防检测）；双终端模式下按 Windows/手机系统域名防串线；阻断高危探测 UDP。'));
+			_('主流游戏平台与热更 CDN（腾讯/Steam/Riot/Epic/暴雪/EA/育碧/主机/米哈游/网易/B站等）直通绕过用户态 UA 改写并优先卸载（保留 L3 防检测）；双终端模式下按 Windows/手机系统域名防串线；阻断高危探测 UDP。'));
 		o.rmempty = false;
 
 		o = s.taboption('protocol', form.DynamicList, 'custom_game_domains', _('自定义游戏 / 下载直通域名'),

@@ -28,6 +28,7 @@ config main 'main'
 	# Protocol Leak Guards
 	option dns_hijack '1'
 	option dns_block_tcp53 '1'
+	option dns_block_httpdns '1'
 	option dns_filter_aaaa '1'
 	option dns_telemetry_block '1'
 	# DNS Upstream Mode: doh (DoH + campus domain passthrough) | campus_dhcp (use WAN DHCP school DNS directly)

@@ -7,6 +7,7 @@
 . /lib/functions/network.sh
 
 CG_NFT_FILE="/tmp/campusguard/rules.nft"
+CG_NFT_SPEC="/tmp/campusguard/rules.spec"
 CG_DHCP_DB="/tmp/campusguard/dhcp_clients.tsv"
 
 cg_enforce_flow_offload_safety() {
@@ -53,7 +54,7 @@ cg_enforce_flow_offload_safety() {
 
 cg_clear_nft_rules() {
 	nft delete table inet campusguard 2>/dev/null || true
-	rm -f "$CG_NFT_FILE"
+	rm -f "$CG_NFT_FILE" "$CG_NFT_SPEC"
 }
 
 cg_apply_nft_rules() {
@@ -83,6 +84,7 @@ cg_apply_nft_rules() {
 	local desync_reorder="${24:-0}"
 	local flow_offload_mode="${25:-strict}"
 	local flow_offload_min_bytes="${26:-524288}"
+	local block_httpdns="${27:-1}"
 	case "$flow_offload_min_bytes" in ''|*[!0-9]*) flow_offload_min_bytes=524288 ;; esac
 
 	network_flush_cache
@@ -186,17 +188,11 @@ cg_apply_nft_rules() {
 		done < "$CG_DHCP_DB"
 	fi
 
-	# Preserve live dnsmasq nftset dynamic IP elements across WAN ifup/ifupdate & reloads
+	# Helper to dump live dnsmasq nftset dynamic IP elements only when ruleset actually reloads
 	_cg_dump_nft_set_elems() {
 		nft list set inet campusguard "$1" 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | sort -u | tr '\n' ',' | sed 's/,$//; s/,/, /g'
 	}
 	local cur_game_ips="" cur_pc_only_ips="" cur_mb_only_ips="" cur_drop_udp_ips=""
-	if [ "$dpi_split" = "1" ] && nft list table inet campusguard >/dev/null 2>&1; then
-		cur_game_ips="$(_cg_dump_nft_set_elems game_cdn_ips)"
-		cur_pc_only_ips="$(_cg_dump_nft_set_elems pc_only_ips)"
-		cur_mb_only_ips="$(_cg_dump_nft_set_elems mobile_only_ips)"
-		cur_drop_udp_ips="$(_cg_dump_nft_set_elems dpi_drop_udp_ips)"
-	fi
 
 	# Collect existing LAN bridge ports & active WAN lower/netdevs for selective nftables flowtable
 	# (MTK PPE & Qualcomm qca_ppe require physical/DSA ports rather than br-lan for flags offload)
@@ -249,7 +245,8 @@ cg_apply_nft_rules() {
 		[ "$ft_count" -ge 2 ] && ft_active=1
 	fi
 
-	{
+	_cg_emit_nft_ruleset() {
+		local with_dyn="${1:-0}"
 		echo "table inet campusguard {"
 
 		if [ "$ft_active" = "1" ]; then
@@ -293,25 +290,25 @@ cg_apply_nft_rules() {
 		echo "        type ipv4_addr"
 		echo "        flags timeout"
 		echo "        timeout 24h"
-		[ -n "$cur_game_ips" ] && echo "        elements = { $cur_game_ips }"
+		[ "$with_dyn" = "1" ] && [ -n "$cur_game_ips" ] && echo "        elements = { $cur_game_ips }"
 		echo "    }"
 		echo "    set pc_only_ips {"
 		echo "        type ipv4_addr"
 		echo "        flags timeout"
 		echo "        timeout 24h"
-		[ -n "$cur_pc_only_ips" ] && echo "        elements = { $cur_pc_only_ips }"
+		[ "$with_dyn" = "1" ] && [ -n "$cur_pc_only_ips" ] && echo "        elements = { $cur_pc_only_ips }"
 		echo "    }"
 		echo "    set mobile_only_ips {"
 		echo "        type ipv4_addr"
 		echo "        flags timeout"
 		echo "        timeout 24h"
-		[ -n "$cur_mb_only_ips" ] && echo "        elements = { $cur_mb_only_ips }"
+		[ "$with_dyn" = "1" ] && [ -n "$cur_mb_only_ips" ] && echo "        elements = { $cur_mb_only_ips }"
 		echo "    }"
 		echo "    set dpi_drop_udp_ips {"
 		echo "        type ipv4_addr"
 		echo "        flags timeout"
 		echo "        timeout 24h"
-		[ -n "$cur_drop_udp_ips" ] && echo "        elements = { $cur_drop_udp_ips }"
+		[ "$with_dyn" = "1" ] && [ -n "$cur_drop_udp_ips" ] && echo "        elements = { $cur_drop_udp_ips }"
 		echo "    }"
 
 		# 1. Early PREROUTING ban + classification (BEFORE routing & dstnat)
@@ -387,6 +384,12 @@ cg_apply_nft_rules() {
 		fi
 		if [ "$dns_block_tcp53" = "1" ]; then
 			echo "        iifname \"$lan_dev\" tcp dport { 53, 853 } reject with tcp reset"
+		fi
+		if [ "$block_httpdns" = "1" ]; then
+			# Reject LAN direct-IP HttpDNS / public DoH endpoints immediately so apps fall back to router dnsmasq (router OUTPUT https-dns-proxy is unaffected)
+			local httpdns_ips="{ 1.0.0.1, 1.1.1.1, 1.12.12.12, 8.8.4.4, 8.8.8.8, 9.9.9.9, 119.28.28.28, 119.29.29.29, 120.53.53.53, 180.76.76.200, 203.107.1.1, 203.107.1.33, 203.107.1.34, 223.5.5.5, 223.6.6.6 }"
+			echo "        iifname \"$lan_dev\" tcp dport { 80, 443 } ip daddr ${httpdns_ips} counter reject with tcp reset"
+			echo "        iifname \"$lan_dev\" udp dport 443 ip daddr ${httpdns_ips} counter reject"
 		fi
 		if [ "$ipv6_guard" = "1" ]; then
 			echo "        iifname \"$lan_dev\" meta nfproto ipv6 reject with icmpv6 admin-prohibited"
@@ -514,28 +517,55 @@ cg_apply_nft_rules() {
 		echo "    }"
 
 		echo "}"
-	} > "$CG_NFT_FILE"
+	}
 
+	local spec_tmp="/tmp/campusguard/rules.spec.tmp"
+	_cg_emit_nft_ruleset 0 > "$spec_tmp"
+
+	# Skip table delete/reload when live table exists and static ruleset spec is unchanged
+	# (avoids flushing PPE cg_ft flowtable & causing gaming micro-stutters on WAN DHCP renew)
+	if nft list table inet campusguard >/dev/null 2>&1 && [ -f "$CG_NFT_SPEC" ] && cmp -s "$spec_tmp" "$CG_NFT_SPEC"; then
+		rm -f "$spec_tmp"
+		return 0
+	fi
+
+	if [ "$dpi_split" = "1" ] && nft list table inet campusguard >/dev/null 2>&1; then
+		cur_game_ips="$(_cg_dump_nft_set_elems game_cdn_ips)"
+		cur_pc_only_ips="$(_cg_dump_nft_set_elems pc_only_ips)"
+		cur_mb_only_ips="$(_cg_dump_nft_set_elems mobile_only_ips)"
+		cur_drop_udp_ips="$(_cg_dump_nft_set_elems dpi_drop_udp_ips)"
+	fi
+	_cg_emit_nft_ruleset 1 > "$CG_NFT_FILE"
+
+	local load_ok=0
 	nft delete table inet campusguard 2>/dev/null || true
-	if ! nft -f "$CG_NFT_FILE" 2>/dev/null; then
-		if [ "$ft_active" = "1" ] && [ "$flow_offload_mode" = "selective_hw" ]; then
-			# Driver/NIC does not support HW flags offload (e.g., virtual NIC): fall back to SW flowtable
-			logger -t campusguard "HW flowtable offload unsupported on current devices ($ft_devices); falling back to SW selective flowtable"
-			sed -i '/flags offload;/d' "$CG_NFT_FILE"
-			nft delete table inet campusguard 2>/dev/null || true
-			if ! nft -f "$CG_NFT_FILE" 2>/dev/null; then
-				logger -t campusguard "SW flowtable load failed; loading core anti-detection ruleset without flowtable"
-				sed -i '/^    flowtable cg_ft {/,/^    }/d; /flow add @cg_ft/d' "$CG_NFT_FILE"
-				nft delete table inet campusguard 2>/dev/null || true
-				nft -f "$CG_NFT_FILE"
-			fi
-		elif [ "$ft_active" = "1" ]; then
-			logger -t campusguard "Flowtable load failed; loading core anti-detection ruleset without flowtable"
+	if nft -f "$CG_NFT_FILE" 2>/dev/null; then
+		load_ok=1
+	elif [ "$ft_active" = "1" ] && [ "$flow_offload_mode" = "selective_hw" ]; then
+		# Driver/NIC does not support HW flags offload (e.g., virtual NIC): fall back to SW flowtable
+		logger -t campusguard "HW flowtable offload unsupported on current devices ($ft_devices); falling back to SW selective flowtable"
+		sed -i '/flags offload;/d' "$CG_NFT_FILE"
+		nft delete table inet campusguard 2>/dev/null || true
+		if nft -f "$CG_NFT_FILE" 2>/dev/null; then
+			load_ok=1
+		else
+			logger -t campusguard "SW flowtable load failed; loading core anti-detection ruleset without flowtable"
 			sed -i '/^    flowtable cg_ft {/,/^    }/d; /flow add @cg_ft/d' "$CG_NFT_FILE"
 			nft delete table inet campusguard 2>/dev/null || true
-			nft -f "$CG_NFT_FILE"
-		else
-			nft -f "$CG_NFT_FILE"
+			nft -f "$CG_NFT_FILE" && load_ok=1
 		fi
+	elif [ "$ft_active" = "1" ]; then
+		logger -t campusguard "Flowtable load failed; loading core anti-detection ruleset without flowtable"
+		sed -i '/^    flowtable cg_ft {/,/^    }/d; /flow add @cg_ft/d' "$CG_NFT_FILE"
+		nft delete table inet campusguard 2>/dev/null || true
+		nft -f "$CG_NFT_FILE" && load_ok=1
+	else
+		nft -f "$CG_NFT_FILE" && load_ok=1
+	fi
+
+	if [ "$load_ok" = "1" ]; then
+		mv -f "$spec_tmp" "$CG_NFT_SPEC"
+	else
+		rm -f "$spec_tmp" "$CG_NFT_SPEC"
 	fi
 }

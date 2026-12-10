@@ -52,6 +52,9 @@ CONFIG_PACKAGE_luci-app-https-dns-proxy=y
 
 # === L2 Optional Tunnel / Game UDP Split (User-Supplied Compliant Node) ===
 CONFIG_PACKAGE_luci-app-homeproxy=y
+CONFIG_PACKAGE_kmod-wireguard=y
+CONFIG_PACKAGE_wireguard-tools=y
+CONFIG_PACKAGE_luci-proto-wireguard=y
 
 # === Campus Network Dialers & VPN Protocols ===
 CONFIG_PACKAGE_campusauth=y

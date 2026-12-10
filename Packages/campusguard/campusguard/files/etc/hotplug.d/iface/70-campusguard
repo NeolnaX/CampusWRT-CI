@@ -52,6 +52,13 @@ if [ "$INTERFACE" = "$wan_pc" ] || [ "$INTERFACE" = "$wan_mb" ]; then
 	config_get_bool tcpwin_norm main tcpwin_norm 1
 	config_get_bool desync_reorder main desync_reorder 0
 	config_get_bool desync_inject main desync_inject 0
+	config_get_bool disable_flow_offload main disable_flow_offload 1
+	config_get flow_offload_mode main flow_offload_mode ""
+	config_get flow_offload_min_bytes main flow_offload_min_bytes 524288
+	if [ -z "$flow_offload_mode" ]; then
+		[ "$disable_flow_offload" = "0" ] && flow_offload_mode="passthrough" || flow_offload_mode="strict"
+	fi
+	case "$flow_offload_min_bytes" in ''|*[!0-9]*) flow_offload_min_bytes=524288 ;; esac
 	config_get uarf_queues main uarf_queues 4
 	config_get pc_ttl_thresh dual pc_ttl_threshold 64
 	config_get pc_q_start dual pc_queue_start 10010
@@ -84,7 +91,8 @@ if [ "$INTERFACE" = "$wan_pc" ] || [ "$INTERFACE" = "$wan_mb" ]; then
 		"$mode" "$ttl_enabled" "$ttl_value" "$tracert" "$dscp_zero" "$icmp_filter" \
 		"$dns_hijack" "$dns_block_tcp53" "$ntp_hijack" "$block_quic" "$ipv6_guard" \
 		"$wan_pc" "$wan_mb" "$pc_ttl_thresh" "$ua_enabled" "$pc_q_spec" "$mb_q_spec" \
-		"$dhcp_classify" "$per_packet_l3" "$desync_inject" "$uarf_active" "$dpi_split" "$icmp_drop_low_ttl" "$desync_reorder"
+		"$dhcp_classify" "$per_packet_l3" "$desync_inject" "$uarf_active" "$dpi_split" "$icmp_drop_low_ttl" "$desync_reorder" \
+		"$flow_offload_mode" "$flow_offload_min_bytes"
 
 	# Sync school DHCP-assigned DNS into dnsmasq rules if WAN DNS changed (no-op via cmp -s when unchanged)
 	cg_apply_dns_rules "$mode" "$dns_telemetry_block" "$dns_filter_aaaa" "$ntp_hijack" "$dpi_split" "$dns_campus_passthrough" "$wan_pc" "$dns_upstream_mode"

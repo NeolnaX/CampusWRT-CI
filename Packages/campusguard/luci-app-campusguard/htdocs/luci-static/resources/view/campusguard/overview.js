@@ -128,9 +128,20 @@ return view.extend({
 		o = s.taboption('general', form.Value, 'desync_ports', _('DPI Desync 作用端口（逗号分隔，留空全端口）'));
 		o.default = '80,443';
 
-		o = s.taboption('general', form.Flag, 'disable_flow_offload', _('自动关闭硬件/软件流量卸载（ARM 路由器必开）'),
-			_('防止 MT798x HWNAT/PPE 或软件 Flow Offloading 绕过 nftables 与 eBPF 钩子。'));
-		o.rmempty = false;
+		o = s.taboption('general', form.ListValue, 'flow_offload_mode', _('硬件加速 / Flow Offloading 兼容模式'),
+			_('MT798x PPE 与高通开源 qca_ppe 均通过标准 nftables flowtable 控制。“智能选择性硬件卸载”仅放行已通过 UARF 验真的非 HTTP 大流量与游戏 CDN，同时保留 PPE switchdev 与硬件 SQM；若硬件不支持 flags offload 将自动降级为软件卸载。'));
+		o.value('strict', _('严格防检测（关闭全局流卸载，全量走 eBPF/nftables，最稳妥）'));
+		o.value('selective_hw', _('智能选择性硬件卸载（兼容 MTK PPE 与高通 qca_ppe，仅加速非 HTTP 大流量/游戏）'));
+		o.value('selective_sw', _('智能选择性软件卸载（适用于 X86 / Rockchip 等无 PPE 平台）'));
+		o.value('passthrough', _('不干预（跟随系统防火墙 Flow Offloading / NSS 设置）'));
+		o.default = 'strict';
+
+		o = s.taboption('general', form.Value, 'flow_offload_min_bytes', _('选择性卸载触发字节阈值（字节）'),
+			_('普通非 HTTP 加密流超过该字节数后再交由硬件/软件 flowtable 接管（默认 524288 = 512 KB，保障握手与首包 DPI 防检测期完整过软件栈；游戏 CDN 命中后即时卸载）。设为 0 则确认非 HTTP 后立即卸载。'));
+		o.datatype = 'uinteger';
+		o.default = '524288';
+		o.depends('flow_offload_mode', 'selective_hw');
+		o.depends('flow_offload_mode', 'selective_sw');
 
 		o = s.taboption('protocol', form.Flag, 'dns_hijack', _('劫持局域网 UDP/53 到本机 dnsmasq'));
 		o.rmempty = false;

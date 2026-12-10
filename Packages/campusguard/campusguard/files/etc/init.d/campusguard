@@ -18,6 +18,7 @@ UARF_EBPF_OBJ="/usr/lib/uarf/uarf-ebpf"
 cg_apply_sysctls() {
 	local mode="$1"
 	local tcpts_strip="$2"
+	local flow_offload_mode="${3:-strict}"
 
 	if [ "$tcpts_strip" = "1" ]; then
 		sysctl -qw net.ipv4.tcp_timestamps=0 2>/dev/null || true
@@ -42,6 +43,9 @@ cg_apply_sysctls() {
 	sysctl -qw net.ipv4.tcp_wmem="4096 16384 4194304" 2>/dev/null || true
 	sysctl -qw net.ipv4.tcp_orphan_retries=5 2>/dev/null || true
 	sysctl -qw net.netfilter.nf_conntrack_udp_timeout_stream=180 2>/dev/null || true
+	if [ "$flow_offload_mode" = "selective_hw" ] || [ "$flow_offload_mode" = "selective_sw" ]; then
+		sysctl -qw net.netfilter.nf_conntrack_acct=1 2>/dev/null || true
+	fi
 
 	# Enable BBR if available in kernel
 	if grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null; then
@@ -105,7 +109,7 @@ start_service() {
 	local dscp_zero icmp_filter icmp_drop_low_ttl ua_enabled ua_mode uarf_queues pc_ua mb_ua
 	local desync_reorder desync_inject desync_inject_ttl desync_ports
 	local dns_hijack dns_block_tcp53 dns_filter_aaaa dns_telemetry_block dns_upstream_mode dns_campus_passthrough ntp_hijack
-	local block_quic ipv6_guard dpi_split disable_flow_offload dhcp_fp
+	local block_quic ipv6_guard dpi_split disable_flow_offload flow_offload_mode flow_offload_min_bytes dhcp_fp
 	config_get_bool ttl_enabled main ttl_enabled 1
 	config_get ttl_value main ttl_value 128
 	config_get_bool tracert main tracert_passthrough 1
@@ -136,6 +140,12 @@ start_service() {
 	config_get_bool ipv6_guard main ipv6_guard 1
 	config_get_bool dpi_split main dpi_split 1
 	config_get_bool disable_flow_offload main disable_flow_offload 1
+	config_get flow_offload_mode main flow_offload_mode ""
+	config_get flow_offload_min_bytes main flow_offload_min_bytes 524288
+	if [ -z "$flow_offload_mode" ]; then
+		[ "$disable_flow_offload" = "0" ] && flow_offload_mode="passthrough" || flow_offload_mode="strict"
+	fi
+	case "$flow_offload_min_bytes" in ''|*[!0-9]*) flow_offload_min_bytes=524288 ;; esac
 	config_get dhcp_fp main dhcp_fingerprint "windows"
 
 	local wan_pc_iface wan_mb_iface topology failover_policy wan_mb_device wan_mb_mac pc_ttl_thresh pc_q_start mb_q_start pc_table mb_table pc_dhcp mb_dhcp dhcp_classify
@@ -161,11 +171,11 @@ start_service() {
 	# Stop standalone uarf init service to avoid table/queue collisions
 	/etc/init.d/uarf stop >/dev/null 2>&1 || true
 
-	# 1. ARM HWNAT / Software Flow Offloading safety (+ bridge fw4 IPv6 NFQUEUE guard)
-	cg_enforce_flow_offload_safety "$disable_flow_offload"
+	# 1. ARM HWNAT / PPE / Software Flow Offloading safety (+ bridge fw4 IPv6 NFQUEUE guard)
+	cg_enforce_flow_offload_safety "$flow_offload_mode"
 
 	# 2. TCP/IP stack sysctls
-	cg_apply_sysctls "$mode" "$tcpts_strip"
+	cg_apply_sysctls "$mode" "$tcpts_strip" "$flow_offload_mode"
 
 	# 3. DHCP fingerprints & Dual-WAN topology
 	if [ "$mode" = "dual_split" ]; then
@@ -218,7 +228,8 @@ start_service() {
 		"$mode" "$ttl_enabled" "$ttl_value" "$tracert" "$dscp_zero" "$icmp_filter" \
 		"$dns_hijack" "$dns_block_tcp53" "$ntp_hijack" "$block_quic" "$ipv6_guard" \
 		"$wan_pc_iface" "$wan_mb_iface" "$pc_ttl_thresh" "$ua_enabled" "$pc_q_spec" "$mb_q_spec" \
-		"$dhcp_classify" "$per_packet_l3" "$desync_inject" "$uarf_active" "$dpi_split" "$icmp_drop_low_ttl" "$desync_reorder"
+		"$dhcp_classify" "$per_packet_l3" "$desync_inject" "$uarf_active" "$dpi_split" "$icmp_drop_low_ttl" "$desync_reorder" \
+		"$flow_offload_mode" "$flow_offload_min_bytes"
 
 	# 5. DNS telemetry blocklist, AAAA/HTTPS filter, NTP server, campus DHCP DNS passthrough & nftset DPI split
 	cg_apply_dns_rules "$mode" "$dns_telemetry_block" "$dns_filter_aaaa" "$ntp_hijack" "$dpi_split" "$dns_campus_passthrough" "$wan_pc_iface" "$dns_upstream_mode"

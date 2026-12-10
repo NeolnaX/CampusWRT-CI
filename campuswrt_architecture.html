@@ -1,0 +1,1720 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CampusWRT-CI 固件功能架构全景图</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --bg-elevated: #111a2e;
+    --bg-card: #16213a;
+    --bg-card-hover: #1c2a4a;
+    --border: #253558;
+    --border-bright: #3b5588;
+    --text: #e6edf8;
+    --text-muted: #94a3b8;
+    --text-dim: #64748b;
+    --blue: #38bdf8;
+    --blue-bg: rgba(56, 189, 248, 0.12);
+    --indigo: #818cf8;
+    --indigo-bg: rgba(129, 140, 248, 0.12);
+    --emerald: #34d399;
+    --emerald-bg: rgba(52, 211, 153, 0.12);
+    --amber: #fbbf24;
+    --amber-bg: rgba(251, 191, 36, 0.12);
+    --rose: #fb7185;
+    --rose-bg: rgba(251, 113, 133, 0.12);
+    --cyan: #22d3ee;
+    --purple: #c084fc;
+    --purple-bg: rgba(192, 132, 252, 0.12);
+    --radius: 12px;
+    --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  }
+
+  body.light {
+    --bg: #f4f7fb;
+    --bg-elevated: #ffffff;
+    --bg-card: #ffffff;
+    --bg-card-hover: #f8fafc;
+    --border: #dbe3f0;
+    --border-bright: #94a3b8;
+    --text: #0f172a;
+    --text-muted: #475569;
+    --text-dim: #64748b;
+    --blue: #0284c7;
+    --blue-bg: rgba(2, 132, 199, 0.1);
+    --indigo: #4f46e5;
+    --indigo-bg: rgba(79, 70, 229, 0.1);
+    --emerald: #059669;
+    --emerald-bg: rgba(5, 150, 105, 0.1);
+    --amber: #d97706;
+    --amber-bg: rgba(217, 119, 6, 0.1);
+    --rose: #e11d48;
+    --rose-bg: rgba(225, 29, 72, 0.1);
+    --cyan: #0891b2;
+    --purple: #9333ea;
+    --purple-bg: rgba(147, 51, 234, 0.1);
+    --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    min-height: 100vh;
+    transition: background 0.25s, color 0.25s;
+  }
+
+  .container {
+    max-width: 1380px;
+    margin: 0 auto;
+    padding: 24px 24px 64px;
+  }
+
+  /* Header */
+  .hero {
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.12), rgba(129, 140, 248, 0.08) 50%, rgba(52, 211, 153, 0.08));
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 28px 32px;
+    margin-bottom: 24px;
+    box-shadow: var(--shadow);
+    position: relative;
+    overflow: hidden;
+  }
+  .hero-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .hero-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: var(--blue-bg);
+    color: var(--blue);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    margin-bottom: 10px;
+    letter-spacing: 0.4px;
+  }
+  .hero h1 {
+    font-size: 28px;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+    margin-bottom: 6px;
+  }
+  .hero p {
+    color: var(--text-muted);
+    font-size: 14.5px;
+    max-width: 820px;
+  }
+  .theme-btn {
+    background: var(--bg-card);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .theme-btn:hover {
+    border-color: var(--blue);
+    color: var(--blue);
+  }
+
+  /* KPI Strip */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+    gap: 12px;
+    margin-top: 22px;
+  }
+  .kpi {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .kpi-val {
+    font-size: 22px;
+    font-weight: 800;
+    color: var(--blue);
+    line-height: 1.2;
+  }
+  .kpi-val.emerald { color: var(--emerald); }
+  .kpi-val.indigo { color: var(--indigo); }
+  .kpi-val.amber { color: var(--amber); }
+  .kpi-val.purple { color: var(--purple); }
+  .kpi-val.rose { color: var(--rose); }
+  .kpi-label {
+    font-size: 12.5px;
+    color: var(--text-muted);
+    margin-top: 4px;
+  }
+
+  /* Navigation Tabs */
+  .tabs {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 22px;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 12px;
+  }
+  .tab-btn {
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 18px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .tab-btn:hover {
+    color: var(--text);
+    border-color: var(--border-bright);
+    background: var(--bg-card-hover);
+  }
+  .tab-btn.active {
+    background: var(--blue-bg);
+    color: var(--blue);
+    border-color: var(--blue);
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
+  }
+
+  .panel { display: none; animation: fadeIn 0.25s ease; }
+  .panel.active { display: block; }
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* Section Titles */
+  .sec-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+  .sec-title {
+    font-size: 19px;
+    font-weight: 700;
+  }
+  .sec-sub {
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+
+  /* Layered Architecture Grid */
+  .arch-layout {
+    display: grid;
+    grid-template-columns: 1fr 370px;
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 1080px) {
+    .arch-layout { grid-template-columns: 1fr; }
+  }
+
+  .layers-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .layer-box {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--blue);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+  }
+  .layer-box.l-ui { border-left-color: var(--blue); }
+  .layer-box.l-ctrl { border-left-color: var(--indigo); }
+  .layer-box.l-data { border-left-color: var(--emerald); }
+  .layer-box.l-eco { border-left-color: var(--amber); }
+  .layer-box.l-hw { border-left-color: var(--purple); }
+
+  .layer-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .layer-name {
+    font-size: 14.5px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .layer-tag {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--bg-card);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+  }
+
+  .mod-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+    gap: 10px;
+  }
+  .mod-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 11px 13px;
+    cursor: pointer;
+    transition: all 0.18s;
+    position: relative;
+  }
+  .mod-card:hover {
+    border-color: var(--blue);
+    background: var(--bg-card-hover);
+    transform: translateY(-1px);
+  }
+  .mod-card.selected {
+    border-color: var(--blue);
+    background: var(--blue-bg);
+    box-shadow: 0 0 0 1px var(--blue);
+  }
+  .mod-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    margin-bottom: 3px;
+    color: var(--text);
+  }
+  .mod-desc {
+    font-size: 12px;
+    color: var(--text-muted);
+    line-height: 1.4;
+  }
+
+  /* Detail Inspector Sidebar */
+  .inspector {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    position: sticky;
+    top: 20px;
+    box-shadow: var(--shadow);
+  }
+  .inspector-badge {
+    display: inline-block;
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 6px;
+    background: var(--blue-bg);
+    color: var(--blue);
+    margin-bottom: 10px;
+  }
+  .inspector h3 {
+    font-size: 18px;
+    font-weight: 800;
+    margin-bottom: 8px;
+  }
+  .inspector-summary {
+    font-size: 13.5px;
+    color: var(--text-muted);
+    margin-bottom: 14px;
+  }
+  .inspector-sec {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .inspector-sec h4 {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--text-dim);
+    margin-bottom: 8px;
+  }
+  .inspector-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .inspector-list li {
+    font-size: 13px;
+    padding-left: 14px;
+    position: relative;
+    color: var(--text);
+  }
+  .inspector-list li::before {
+    content: "•";
+    position: absolute;
+    left: 0;
+    color: var(--blue);
+    font-weight: 700;
+  }
+  .file-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .code-chip {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11.5px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    padding: 3px 8px;
+    border-radius: 6px;
+    color: var(--cyan);
+    word-break: break-all;
+  }
+
+  /* SVG Diagram Container */
+  .diagram-card {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    margin-bottom: 20px;
+    overflow-x: auto;
+    box-shadow: var(--shadow);
+  }
+  .diagram-hint {
+    font-size: 12.5px;
+    color: var(--text-muted);
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  svg.arch-svg {
+    width: 100%;
+    min-width: 980px;
+    height: auto;
+    display: block;
+  }
+  .svg-node {
+    cursor: pointer;
+    transition: opacity 0.2s;
+  }
+  .svg-node:hover rect.node-box {
+    stroke-width: 2.5;
+    filter: brightness(1.12);
+  }
+  .svg-node.active rect.node-box {
+    stroke: #38bdf8;
+    stroke-width: 2.8;
+  }
+
+  /* Stage Detail Panel */
+  .stage-detail {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px 22px;
+    display: grid;
+    grid-template-columns: 1.2fr 1fr;
+    gap: 20px;
+  }
+  @media (max-width: 820px) {
+    .stage-detail { grid-template-columns: 1fr; }
+  }
+  .stage-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 8px 0 12px;
+  }
+  .pill {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--blue-bg);
+    color: var(--blue);
+  }
+  .pill.emerald { background: var(--emerald-bg); color: var(--emerald); }
+  .pill.amber { background: var(--amber-bg); color: var(--amber); }
+  .pill.indigo { background: var(--indigo-bg); color: var(--indigo); }
+  .pill.rose { background: var(--rose-bg); color: var(--rose); }
+  .pill.purple { background: var(--purple-bg); color: var(--purple); }
+
+  /* Two-column Cards */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+    gap: 18px;
+    margin-bottom: 20px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 16px;
+    margin-bottom: 20px;
+  }
+  .card {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px 20px;
+    box-shadow: var(--shadow);
+  }
+  .card h3 {
+    font-size: 16px;
+    font-weight: 700;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .card p {
+    font-size: 13.5px;
+    color: var(--text-muted);
+    margin-bottom: 10px;
+  }
+
+  /* Bitmask Diagram */
+  .bitmask {
+    display: flex;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    margin: 12px 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+  }
+  .bit-seg {
+    padding: 12px 14px;
+    text-align: center;
+  }
+  .bit-hi {
+    flex: 1.1;
+    background: var(--indigo-bg);
+    border-right: 1px solid var(--border);
+    color: var(--indigo);
+  }
+  .bit-lo {
+    flex: 2;
+    background: var(--emerald-bg);
+    color: var(--emerald);
+  }
+  .bit-seg strong { display: block; font-size: 13.5px; margin-bottom: 3px; }
+  .bit-seg span { font-size: 11.5px; color: var(--text-muted); }
+
+  /* Tables */
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg-elevated);
+    margin-bottom: 20px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+  }
+  th, td {
+    text-align: left;
+    padding: 12px 15px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--bg-card);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+  }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: rgba(56, 189, 248, 0.04); }
+
+  /* Mode Switcher (DNS) */
+  .mode-switch {
+    display: inline-flex;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 4px;
+    gap: 4px;
+    margin-bottom: 14px;
+  }
+  .mode-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    padding: 7px 14px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .mode-btn.active {
+    background: var(--blue);
+    color: #0b1120;
+  }
+
+  /* CI Pipeline Steps */
+  .ci-flow {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  .ci-step {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-top: 3px solid var(--blue);
+    border-radius: 10px;
+    padding: 14px;
+  }
+  .ci-step-num {
+    font-size: 11px;
+    font-weight: 800;
+    color: var(--blue);
+    letter-spacing: 0.5px;
+    margin-bottom: 4px;
+  }
+  .ci-step h4 {
+    font-size: 14px;
+    margin-bottom: 6px;
+  }
+  .ci-step p {
+    font-size: 12.5px;
+    color: var(--text-muted);
+    margin: 0;
+  }
+
+  footer {
+    margin-top: 36px;
+    padding-top: 18px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 12.5px;
+    color: var(--text-dim);
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <!-- HERO -->
+  <header class="hero">
+    <div class="hero-top">
+      <div>
+        <div class="hero-badge">CampusWRT-CI · OpenWrt Linux 6.18 · 零外部 .ko 核外模块</div>
+        <h1>CampusWRT 固件功能架构全景图</h1>
+        <p>面向高校校园网多终端防检测与多协议自动认证的现代 OpenWrt 固件架构。以 Rust 多核流式引擎 <code>uarf-core</code> + Aya eBPF TCX 核内加速 + 纯净 <code>nftables</code>/<code>dnsmasq nftset</code> 替代传统高危内核补丁，覆盖 5 大硬件平台并集成 KVM 38 项端到端自动化验证。</p>
+      </div>
+      <button class="theme-btn" id="themeToggle" type="button">☀️ 切换浅色主题</button>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-val">Linux 6.18</div>
+        <div class="kpi-label">原生 BPF_SYSCALL · 零外部 .ko 依赖</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val emerald">7 条 nft 链</div>
+        <div class="kpi-label">table inet campusguard 全链路治理</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val indigo">Rust + Aya eBPF</div>
+        <div class="kpi-label">uarf-core (~2–3 MiB) + TCX 核内速通</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val amber">8+ 认证协议</div>
+        <div class="kpi-label">含 15 省 NetKeeper 与 802.1X 级联</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val purple">5 大硬件平台</div>
+        <div class="kpi-label">X86 / MTK (65 机型) / QCA / QCB / ARM</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val rose">38 项 E2E 测试</div>
+        <div class="kpi-label">KVM 自动化验真 · /tmp 零闪存磨损</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- TABS -->
+  <nav class="tabs" role="tablist">
+    <button class="tab-btn active" data-tab="overview">① 全景分层架构</button>
+    <button class="tab-btn" data-tab="pipeline">② 数据包全链路流水线</button>
+    <button class="tab-btn" data-tab="dualwan">③ 双终端分流 &amp; DNS/DoH</button>
+    <button class="tab-btn" data-tab="auth">④ CampusAuth 认证与运维生态</button>
+    <button class="tab-btn" data-tab="cicd">⑤ 硬件矩阵 &amp; CI/CD 流水线</button>
+  </nav>
+
+  <!-- ==================== TAB 1: OVERVIEW ==================== -->
+  <section class="panel active" id="tab-overview">
+    <div class="sec-header">
+      <h2 class="sec-title">系统五层功能架构</h2>
+      <span class="sec-sub">点击任意模块卡片，在右侧查看源码位置、运行机制与关键参数</span>
+    </div>
+
+    <div class="arch-layout">
+      <div class="layers-stack">
+        <!-- Layer 1 -->
+        <div class="layer-box l-ui">
+          <div class="layer-head">
+            <div class="layer-name">L5 · LuCI 交互与可视化诊断层</div>
+            <span class="layer-tag">默认主题 luci-theme-vantage · 192.168.100.1</span>
+          </div>
+          <div class="mod-grid">
+            <div class="mod-card selected" data-mod="luci-overview">
+              <div class="mod-title">防检测策略总览</div>
+              <div class="mod-desc">overview.js · 协议/DHCP/双终端/DNS模式</div>
+            </div>
+            <div class="mod-card" data-mod="luci-clients">
+              <div class="mod-title">终端指纹与管控</div>
+              <div class="mod-desc">clients.js · 分流覆盖/一键禁网/单IP限速</div>
+            </div>
+            <div class="mod-card" data-mod="luci-verify">
+              <div class="mod-title">防检测实时验真</div>
+              <div class="mod-desc">verify.js · eBPF/nftset/WAN 5秒抓包</div>
+            </div>
+            <div class="mod-card" data-mod="luci-diag">
+              <div class="mod-title">新手向导与诊断</div>
+              <div class="mod-desc">diag.js · 3步引导 / 7项诊断 / 5项修复</div>
+            </div>
+            <div class="mod-card" data-mod="luci-auth">
+              <div class="mod-title">校园认证管理台</div>
+              <div class="mod-desc">luci-app-campusauth · 8协议/保活/定时</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Layer 2 -->
+        <div class="layer-box l-ctrl">
+          <div class="layer-head">
+            <div class="layer-name">L4 · 策略编排与控制面</div>
+            <span class="layer-tag">procd · hotplug.d · /tmp 零闪存写入</span>
+          </div>
+          <div class="mod-grid">
+            <div class="mod-card" data-mod="cg-ctrl">
+              <div class="mod-title">CampusGuard 编排器</div>
+              <div class="mod-desc">init.d + 70-campusguard 热插拔自愈</div>
+            </div>
+            <div class="mod-card" data-mod="dual-wan-ctrl">
+              <div class="mod-title">双终端拓扑适配器</div>
+              <div class="mod-desc">dual_wan.sh · WiFi/双网口/MACVLAN</div>
+            </div>
+            <div class="mod-card" data-mod="dns-ctrl">
+              <div class="mod-title">DNS / DoH / NTP 编排</div>
+              <div class="mod-desc">dns_rules.sh · Option 15 / nftset 分流</div>
+            </div>
+            <div class="mod-card" data-mod="dhcp-ctrl">
+              <div class="mod-title">WAN DHCP 指纹伪装</div>
+              <div class="mod-desc">原生 netifd Option 12/55/60 伪装</div>
+            </div>
+            <div class="mod-card" data-mod="ca-ctrl">
+              <div class="mod-title">CampusAuth 认证守护</div>
+              <div class="mod-desc">多协议调度 / Watchdog / 定时上下线</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Layer 3 -->
+        <div class="layer-box l-data">
+          <div class="layer-head">
+            <div class="layer-name">L3 · 核心数据面引擎层</div>
+            <span class="layer-tag">零内核补丁 · 核内 TCX + 多核 NFQUEUE</span>
+          </div>
+          <div class="mod-grid">
+            <div class="mod-card" data-mod="ebpf-engine">
+              <div class="mod-title">Aya eBPF TCX 核内引擎</div>
+              <div class="mod-desc">uarf-ebpf · br-lan ingress 零拷贝重写</div>
+            </div>
+            <div class="mod-card" data-mod="uarf-engine">
+              <div class="mod-title">Rust UARF 流式引擎</div>
+              <div class="mod-desc">uarf-core · DFA UA重写 + DPI Desync</div>
+            </div>
+            <div class="mod-card" data-mod="nft-engine">
+              <div class="mod-title">nftables 防检测规则表</div>
+              <div class="mod-desc">table inet campusguard · 7条核心链</div>
+            </div>
+            <div class="mod-card" data-mod="nftset-engine">
+              <div class="mod-title">dnsmasq-full nftset</div>
+              <div class="mod-desc">4组动态 IP 集合 · 重载持久化不丢失</div>
+            </div>
+            <div class="mod-card" data-mod="conntrack-engine">
+              <div class="mod-title">Conntrack &amp; 硬件卸载隔离</div>
+              <div class="mod-desc">重载清流 · 禁用 HWNAT/NSS 旁路防漏</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Layer 4 -->
+        <div class="layer-box l-eco">
+          <div class="layer-head">
+            <div class="layer-name">L2 · 校园网生态与网络运维层</div>
+            <span class="layer-tag">Config/GENERAL.txt 内置套件</span>
+          </div>
+          <div class="mod-grid">
+            <div class="mod-card" data-mod="eco-proxy">
+              <div class="mod-title">HomeProxy (sing-box)</div>
+              <div class="mod-desc">现代多协议代理内核与分流管理</div>
+            </div>
+            <div class="mod-card" data-mod="eco-qos">
+              <div class="mod-title">SQM (CAKE) + eQoS</div>
+              <div class="mod-desc">队列抗缓冲膨胀 · clsact/eBPF 共存补丁</div>
+            </div>
+            <div class="mod-card" data-mod="eco-travelmate">
+              <div class="mod-title">Travelmate 无线中继</div>
+              <div class="mod-desc">wwan/trm_wwan 接入校园 Wi-Fi 副线</div>
+            </div>
+            <div class="mod-card" data-mod="eco-ops">
+              <div class="mod-title">网络诊断与基础运维</div>
+              <div class="mod-desc">tcpdump-mini / conntrack / nlbwmon / UPnP</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Layer 5 -->
+        <div class="layer-box l-hw">
+          <div class="layer-head">
+            <div class="layer-name">L1 · 内核与跨架构硬件底座</div>
+            <span class="layer-tag">OpenWrt 6.18 · GitHub Actions CI/CD</span>
+          </div>
+          <div class="mod-grid">
+            <div class="mod-card" data-mod="hw-kernel">
+              <div class="mod-title">Linux 6.18 内核基线</div>
+              <div class="mod-desc">BPF_SYSCALL / kmod-sched-bpf / sysctl</div>
+            </div>
+            <div class="mod-card" data-mod="hw-targets">
+              <div class="mod-title">五大硬件架构矩阵</div>
+              <div class="mod-desc">X86 / MTK / QCA / QCB / Rockchip</div>
+            </div>
+            <div class="mod-card" data-mod="hw-ci">
+              <div class="mod-title">CI/CD &amp; KVM E2E 验证</div>
+              <div class="mod-desc">WRT-CORE.yml · 38 项端到端断言</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- INSPECTOR SIDEBAR -->
+      <aside class="inspector" id="modInspector">
+        <!-- Populated by JS -->
+      </aside>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 2: PACKET PIPELINE ==================== -->
+  <section class="panel" id="tab-pipeline">
+    <div class="sec-header">
+      <h2 class="sec-title">数据包全生命周期处理流水线</h2>
+      <span class="sec-sub">点击下方流程图中的任意处理节点，查看对应的 Hook、优先级、核心规则与防检测目的</span>
+    </div>
+
+    <div class="diagram-card">
+      <div class="diagram-hint">⚡ 信号流向：局域网终端 (br-lan) → Aya eBPF TCX 核内速通 → nftables (table inet campusguard) 7 条链 → Rust uarf-core (NFQUEUE) → 双 WAN 出口</div>
+      <svg class="arch-svg" viewBox="0 0 1220 430" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+          </marker>
+          <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+          </marker>
+          <marker id="arrow-emerald" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+          </marker>
+          <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+          </marker>
+        </defs>
+
+        <!-- Row 1 Main Path -->
+        <!-- Node 0: Client -->
+        <g class="svg-node" data-stage="client">
+          <rect class="node-box" x="15" y="40" width="125" height="86" rx="10" fill="#16213a" stroke="#475569" stroke-width="1.5"/>
+          <text x="77" y="68" text-anchor="middle" fill="#e6edf8" font-size="13" font-weight="700">LAN 终端流量</text>
+          <text x="77" y="88" text-anchor="middle" fill="#94a3b8" font-size="11">br-lan / ppp*</text>
+          <text x="77" y="106" text-anchor="middle" fill="#38bdf8" font-size="10.5">PC / 手机 / 主机</text>
+        </g>
+
+        <line x1="140" y1="83" x2="174" y2="83" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow-blue)"/>
+
+        <!-- Node 1: eBPF TCX -->
+        <g class="svg-node active" data-stage="ebpf">
+          <rect class="node-box" x="178" y="34" width="165" height="98" rx="10" fill="#132a2e" stroke="#34d399" stroke-width="2"/>
+          <text x="260" y="57" text-anchor="middle" fill="#34d399" font-size="11" font-weight="700">KERNEL TCX INGRESS</text>
+          <text x="260" y="77" text-anchor="middle" fill="#e6edf8" font-size="13.5" font-weight="700">Aya eBPF (uarf-ebpf)</text>
+          <text x="260" y="96" text-anchor="middle" fill="#94a3b8" font-size="11">IPID=0 (DF=1) · 去TCP-TS</text>
+          <text x="260" y="114" text-anchor="middle" fill="#94a3b8" font-size="11">SYN Win=65535 归一化</text>
+        </g>
+
+        <line x1="343" y1="83" x2="377" y2="83" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow-blue)"/>
+
+        <!-- Node 2: prerouting_classify -->
+        <g class="svg-node" data-stage="classify">
+          <rect class="node-box" x="381" y="34" width="170" height="98" rx="10" fill="#1a1f3c" stroke="#818cf8" stroke-width="1.8"/>
+          <text x="466" y="57" text-anchor="middle" fill="#818cf8" font-size="11" font-weight="700">mangle - 10</text>
+          <text x="466" y="77" text-anchor="middle" fill="#e6edf8" font-size="13.5" font-weight="700">prerouting_classify</text>
+          <text x="466" y="96" text-anchor="middle" fill="#94a3b8" font-size="11">4 级 OS 识别打高4位标</text>
+          <text x="466" y="114" text-anchor="middle" fill="#94a3b8" font-size="11">禁网集合丢弃 · 策略路由</text>
+        </g>
+
+        <line x1="551" y1="83" x2="585" y2="83" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow-blue)"/>
+
+        <!-- Node 3: prerouting_nat -->
+        <g class="svg-node" data-stage="nat">
+          <rect class="node-box" x="589" y="34" width="165" height="98" rx="10" fill="#1e2438" stroke="#fbbf24" stroke-width="1.8"/>
+          <text x="671" y="57" text-anchor="middle" fill="#fbbf24" font-size="11" font-weight="700">dstnat - 30</text>
+          <text x="671" y="77" text-anchor="middle" fill="#e6edf8" font-size="13.5" font-weight="700">prerouting_nat</text>
+          <text x="671" y="96" text-anchor="middle" fill="#94a3b8" font-size="11">UDP/TCP 53 · DoT 853</text>
+          <text x="671" y="114" text-anchor="middle" fill="#94a3b8" font-size="11">UDP 123 NTP (br-lan/ppp*)</text>
+        </g>
+
+        <line x1="754" y1="83" x2="788" y2="83" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow-blue)"/>
+
+        <!-- Node 4: forward_guard -->
+        <g class="svg-node" data-stage="forward">
+          <rect class="node-box" x="792" y="34" width="180" height="98" rx="10" fill="#2a1a28" stroke="#fb7185" stroke-width="1.8"/>
+          <text x="882" y="57" text-anchor="middle" fill="#fb7185" font-size="11" font-weight="700">filter - 5</text>
+          <text x="882" y="77" text-anchor="middle" fill="#e6edf8" font-size="13.5" font-weight="700">forward_guard</text>
+          <text x="882" y="96" text-anchor="middle" fill="#94a3b8" font-size="11">限速 · @dpi_drop_udp_ips</text>
+          <text x="882" y="114" text-anchor="middle" fill="#94a3b8" font-size="11">IPv6 拒绝 · PMTUD 放行</text>
+        </g>
+
+        <!-- Downward turn from forward_guard to Row 2 -->
+        <path d="M 882 132 L 882 182 L 260 182 L 260 220" fill="none" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow-blue)"/>
+
+        <!-- Side Branch: input_guard / output_guard -->
+        <g class="svg-node" data-stage="inout">
+          <rect class="node-box" x="1010" y="34" width="190" height="98" rx="10" fill="#16213a" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5,3"/>
+          <text x="1105" y="57" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700">filter - 5 (本机链路)</text>
+          <text x="1105" y="77" text-anchor="middle" fill="#e6edf8" font-size="13" font-weight="700">input / output_guard</text>
+          <text x="1105" y="96" text-anchor="middle" fill="#94a3b8" font-size="11">TCP/53 RST · 路由器 ICMP</text>
+          <text x="1105" y="114" text-anchor="middle" fill="#94a3b8" font-size="11">保留 frag-needed 放行</text>
+        </g>
+        <line x1="972" y1="83" x2="1006" y2="83" stroke="#64748b" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+
+        <!-- Row 2 -->
+        <!-- Node 5: postrouting_uarf -->
+        <g class="svg-node" data-stage="uarf">
+          <rect class="node-box" x="145" y="224" width="230" height="106" rx="10" fill="#16263d" stroke="#38bdf8" stroke-width="2"/>
+          <text x="260" y="247" text-anchor="middle" fill="#38bdf8" font-size="11" font-weight="700">mangle - 5 (NFQUEUE 调度)</text>
+          <text x="260" y="267" text-anchor="middle" fill="#e6edf8" font-size="13.5" font-weight="700">postrouting_uarf</text>
+          <text x="260" y="287" text-anchor="middle" fill="#94a3b8" font-size="11">@game_cdn_ips 直通 · 非HTTP跳过</text>
+          <text x="260" y="305" text-anchor="middle" fill="#94a3b8" font-size="11">PortalRelay 豁免 · 双池 queue bypass</text>
+        </g>
+
+        <!-- Downward to uarf-core -->
+        <line x1="260" y1="330" x2="260" y2="362" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)"/>
+        <g class="svg-node" data-stage="uarf-core">
+          <rect class="node-box" x="125" y="366" width="270" height="52" rx="8" fill="#132a2e" stroke="#34d399" stroke-width="1.6"/>
+          <text x="260" y="388" text-anchor="middle" fill="#34d399" font-size="12.5" font-weight="700">Rust uarf-core (NFQUEUE 10010-10021)</text>
+          <text x="260" y="406" text-anchor="middle" fill="#94a3b8" font-size="11">流式 DFA 抹除/替换 UA · DPI Desync 乱序/低TTL</text>
+        </g>
+
+        <line x1="375" y1="277" x2="435" y2="277" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow-blue)"/>
+
+        <!-- Node 6: postrouting_mangle -->
+        <g class="svg-node" data-stage="mangle">
+          <rect class="node-box" x="439" y="224" width="225" height="106" rx="10" fill="#231c3a" stroke="#c084fc" stroke-width="1.8"/>
+          <text x="551" y="247" text-anchor="middle" fill="#c084fc" font-size="11" font-weight="700">mangle (出口归一化)</text>
+          <text x="551" y="267" text-anchor="middle" fill="#e6edf8" font-size="13.5" font-weight="700">postrouting_mangle</text>
+          <text x="551" y="287" text-anchor="middle" fill="#94a3b8" font-size="11">DSCP 统一归零 (cs0)</text>
+          <text x="551" y="305" text-anchor="middle" fill="#94a3b8" font-size="11">TTL 128/64 (32&lt;TTL&lt;250 保护)</text>
+        </g>
+
+        <!-- Fork to WAN1 & WAN2 -->
+        <path d="M 664 260 L 740 260 L 740 232 L 795 232" fill="none" stroke="#818cf8" stroke-width="2" marker-end="url(#arrow-blue)"/>
+        <path d="M 664 295 L 740 295 L 740 326 L 795 326" fill="none" stroke="#fbbf24" stroke-width="2" marker-end="url(#arrow-amber)"/>
+
+        <!-- WAN 1 -->
+        <g class="svg-node" data-stage="egress">
+          <rect class="node-box" x="799" y="196" width="220" height="72" rx="10" fill="#1a1f3c" stroke="#818cf8" stroke-width="1.8"/>
+          <text x="909" y="221" text-anchor="middle" fill="#818cf8" font-size="12" font-weight="700">WAN1 · PC 主出口 (表 1000)</text>
+          <text x="909" y="241" text-anchor="middle" fill="#e6edf8" font-size="12">TTL=128 · MSFT 5.0 指纹</text>
+          <text x="909" y="257" text-anchor="middle" fill="#94a3b8" font-size="10.5">ct mark 0x10000000</text>
+        </g>
+
+        <!-- WAN 2 -->
+        <g class="svg-node" data-stage="egress">
+          <rect class="node-box" x="799" y="290" width="220" height="72" rx="10" fill="#2a2216" stroke="#fbbf24" stroke-width="1.8"/>
+          <text x="909" y="315" text-anchor="middle" fill="#fbbf24" font-size="12" font-weight="700">WAN2 · Mobile 出口 (表 1001)</text>
+          <text x="909" y="335" text-anchor="middle" fill="#e6edf8" font-size="12">TTL=64 · android-dhcp-16</text>
+          <text x="909" y="351" text-anchor="middle" fill="#94a3b8" font-size="10.5">ct mark 0x20000000</text>
+        </g>
+
+        <!-- Campus Network -->
+        <line x1="1019" y1="232" x2="1065" y2="275" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow)"/>
+        <line x1="1019" y1="326" x2="1065" y2="285" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow)"/>
+        <g class="svg-node" data-stage="egress">
+          <rect class="node-box" x="1070" y="238" width="130" height="84" rx="10" fill="#16213a" stroke="#34d399" stroke-width="1.6"/>
+          <text x="1135" y="267" text-anchor="middle" fill="#34d399" font-size="13" font-weight="700">校园网网关</text>
+          <text x="1135" y="287" text-anchor="middle" fill="#94a3b8" font-size="11">DPI / 深澜 / 锐捷</text>
+          <text x="1135" y="305" text-anchor="middle" fill="#94a3b8" font-size="10.5">单一终端画像</text>
+        </g>
+      </svg>
+    </div>
+
+    <div class="stage-detail" id="stageDetail">
+      <!-- Populated by JS -->
+    </div>
+  </section>
+
+  <!-- ==================== TAB 3: DUAL WAN & DNS ==================== -->
+  <section class="panel" id="tab-dualwan">
+    <div class="sec-header">
+      <h2 class="sec-title">双终端异构分流 &amp; DNS / DoH 架构</h2>
+      <span class="sec-sub">解决校园网按“PC + 手机”双在线配额计费与 DNS 污染 / 校内域名解析冲突</span>
+    </div>
+
+    <div class="grid-2">
+      <!-- ct mark layout -->
+      <div class="card">
+        <h3>32-bit <code>ct mark</code> 位域共存设计 <span class="pill indigo">零冲突</span></h3>
+        <p><code>Handles.sh</code> 在编译期对 <code>uarf-core/src/main.rs</code> 注入掩码补丁，确保双终端策略路由与 UARF 流缓存共享同一个 32 位 <code>ct mark</code> 而互不覆盖：</p>
+        <div class="bitmask">
+          <div class="bit-seg bit-hi">
+            <strong>高 4 位 (0xf0000000)</strong>
+            <span>双终端路由归属</span><br>
+            <span><code>0x10000000</code> = PC (表 1000)<br><code>0x20000000</code> = Mobile (表 1001)</span>
+          </div>
+          <div class="bit-seg bit-lo">
+            <strong>低 28 位 (0x0fffffff)</strong>
+            <span>UARF 流级卸载状态</span><br>
+            <span><code>43</code> = NotHttp 跳过 · <code>44</code> = HttpKeepAlive · <code>45</code> = HttpCloseOffload</span>
+          </div>
+        </div>
+        <ul class="inspector-list">
+          <li><strong>4 级终端判定优先级</strong>：① 手动指定 (<code>@manual_pc/mb_ips</code>) → ② 域名强制绑定 (<code>@pc/mobile_only_ips</code>) → ③ DHCP Option 60/Hostname 识别 (<code>50-campusguard-classify</code>) → ④ 首包 TTL 兜底 (<code>&le;64</code> 手机 / <code>&gt;64</code> 电脑)。</li>
+          <li><strong>防泄露策略</strong>：<code>fallback</code>（副线断开回退主线保连通）或 <code>strict</code>（副线断开插入 <code>blackhole</code> 路由，杜绝手机流量串入 PC 口触发防共享检测）。</li>
+        </ul>
+      </div>
+
+      <!-- 3 Topologies -->
+      <div class="card">
+        <h3>三种双 WAN 硬件拓扑自适应 <span class="pill emerald">dual_wan.sh</span></h3>
+        <p>启动时自动探测路由器接口形态，适配从单网口百元 ARM 路由器到多网口 X86 软路由的全部场景：</p>
+        <ul class="inspector-list" style="gap: 10px;">
+          <li><strong>模式 A · <code>wifi_sta</code>（无线副线）</strong>：有线 WAN 走 PC 账号，无线 STA (<code>wwan</code>/<code>trm_wwan</code> + <code>Travelmate</code>) 连接校园 Wi-Fi 走手机账号，天然物理隔离。</li>
+          <li><strong>模式 B · <code>dual_nic</code>（双有线口）</strong>：X86 虚拟机或多口硬路由分别挂载主/副独立网卡，直接对应两个认证账号。</li>
+          <li><strong>模式 C · <code>macvlan</code>（单口虚拟副线）</strong>：单 WAN 口 ARM 路由通过 VEPA <code>macvlan</code> 虚拟出 <code>cg_wan_mb</code>，绑定持久化随机 MAC，实现单网线双拨分流。</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- DNS Architecture Interactive Switch -->
+    <div class="card" style="margin-bottom: 20px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:10px;">
+        <h3 style="margin:0;">DNS 上游双模式与校内直通机制</h3>
+        <div class="mode-switch">
+          <button class="mode-btn active" data-dnsmode="doh">模式 1：加密 DoH + 校内直通 (默认)</button>
+          <button class="mode-btn" data-dnsmode="campus_dhcp">模式 2：校园网 DHCP DNS 兼容直通</button>
+        </div>
+      </div>
+      <div id="dnsModeContent"></div>
+    </div>
+
+    <!-- 4 Dynamic nftsets + NTP -->
+    <div class="grid-2">
+      <div class="card">
+        <h3>4 组 <code>dnsmasq-full nftset</code> 动态集合 <span class="pill">热重载持久保留</span></h3>
+        <p>由 <code>dns_rules.sh</code> 维护，WAN 口重拨或防火墙局部刷新时仅刷新规则链、不清空集合内已学习的 IP，防止正在下载的游戏/应用断流：</p>
+        <ul class="inspector-list">
+          <li><code>@game_cdn_ips</code>：腾讯/GCloud/WeGame/B站/蛮啾/Steam/米哈游/鹰角/库洛/网易 + 自定义游戏 CDN，在 <code>postrouting_uarf</code> 直接绕过 NFQUEUE，解决手游下载超时。</li>
+          <li><code>@pc_only_ips</code> / <code>@mobile_only_ips</code>：按域名强制锁死 PC 或手机出口，防止 App 跨终端指纹暴露。</li>
+          <li><code>@dpi_drop_udp_ips</code>：在 <code>forward_guard</code> 精准丢弃校园网防共享探测 UDP 目的 IP。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>NTP 时钟反指纹 &amp; 系统参数调优 <span class="pill amber">防偏差检测</span></h3>
+        <ul class="inspector-list">
+          <li><strong>全接口 NTP 劫持</strong>：<code>prerouting_nat</code> 将 <code>br-lan</code> 与 <code>ppp*</code> 拨号客户端的 UDP/123 全部重定向至本地 <code>sysntpd</code>，消除不同设备间时钟漂移特征。</li>
+          <li><strong>国内高精度上游</strong>：同步 <code>time.windows.com</code>、<code>cn.pool.ntp.org</code>、<code>ntp.aliyun.com</code>、<code>ntp.tencent.com</code>。</li>
+          <li><strong>内核协议栈调优 (sysctl)</strong>：精细配置 <code>tcp_rmem</code>/<code>tcp_wmem</code>、<code>tcp_ecn=0</code>、<code>tcp_orphan_retries=5</code>、<code>nf_conntrack_udp_timeout_stream=180</code>，兼顾吞吐与弱网稳定性。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 4: CAMPUSAUTH & ECOSYSTEM ==================== -->
+  <section class="panel" id="tab-auth">
+    <div class="sec-header">
+      <h2 class="sec-title">CampusAuth 校园认证矩阵与生态运维</h2>
+      <span class="sec-sub">覆盖高校主流 802.1X / Web Portal / 私有加密拨号协议，配套断网自愈与可视化排障</span>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:170px;">认证协议 / 模块</th>
+            <th style="width:210px;">适用校园网场景</th>
+            <th>核心能力与实现细节</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>MentoHUST</strong></td>
+            <td>锐捷 / 赛尔 802.1X</td>
+            <td>支持多网卡绑定与 802.1X + PPPoE 双级联认证，兼容高校加密心跳。</td>
+          </tr>
+          <tr>
+            <td><strong>MiniEAP</strong></td>
+            <td>锐捷 V3/V4 · 华三 (H3C)</td>
+            <td>轻量级插件化 EAP 客户端，支持自定义数据包插件与多版本字段仿真。</td>
+          </tr>
+          <tr>
+            <td><strong>DogCom</strong></td>
+            <td>Dr.COM (城市热点)</td>
+            <td>原生支持 Dr.COM DHCP 与 PPPoE 两种认证形态及心跳保活。</td>
+          </tr>
+          <tr>
+            <td><strong>ATClient</strong></td>
+            <td>安朗 (AnLang) 校园网</td>
+            <td>支持 UDP 3848 / 3850 端口协议通信与断线重连。</td>
+          </tr>
+          <tr>
+            <td><strong>eSurfing</strong></td>
+            <td>电信天翼校园网</td>
+            <td>内置云南 <code>adial_yn</code> 与湖北飞Young (WISPr / PPPoE) 专用拨号逻辑。</td>
+          </tr>
+          <tr>
+            <td><strong>WebLogin</strong></td>
+            <td>各类 Web Captive Portal</td>
+            <td>内置 7 套高校常见登录预设 + 自定义脚本接口，支持双 WAN 副线独立 WebLogin 认证。</td>
+          </tr>
+          <tr>
+            <td><strong>Campus-NetKeeper</strong></td>
+            <td>闪讯 / 星空极速 / 翼讯</td>
+            <td>基于 <code>pppd 2.5+</code> 的 <code>campus_netkeeper.so</code> 插件，内置 <strong>15 省动态 PIN 算法</strong>，支持 802.1X + PPPoE 级联。</td>
+          </tr>
+          <tr>
+            <td><strong>PortalRelay</strong></td>
+            <td>图形验证码 / 微信扫码认证</td>
+            <td>支持按单客户端或全 LAN 限时豁免防检测 (<code>ct mark 0x200cf</code>)，临时透传认证页完成手动放行。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="grid-3">
+      <div class="card">
+        <h3>保活与定时调度 <span class="pill emerald">无人值守</span></h3>
+        <ul class="inspector-list">
+          <li><strong>Watchdog 守护</strong> (<code>watchdog_runner.sh</code>)：周期性外网连通性探测，掉线自动触发认证恢复或接口重拨。</li>
+          <li><strong>定时上下线</strong>：集成 Cron 调度 <code>campus-auto-ifdown</code> / <code>campus-auto-ifup</code>，适配高校夜间断网/早间自动重连作息。</li>
+          <li><strong>内网拨号兼容</strong>：内置 <code>rp-pppoe-server</code>、<code>rp-pppoe-relay</code>、<code>ppp-mod-pptp</code>、<code>xl2tpd</code>。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>四维可视化 LuCI 运维 <span class="pill">零门槛</span></h3>
+        <ul class="inspector-list">
+          <li><strong>3 步新手向导</strong> (<code>diag.js</code>)：引导完成接口确认、防检测预设与认证绑定。</li>
+          <li><strong>7 项全链路诊断</strong> (<code>campus-diag</code>)：动态探测 WAN 口、eBPF 挂载、UARF 队列、DNS/DoH、nftset 与连通性。</li>
+          <li><strong>5 项一键修复</strong> + <strong>5 秒 WAN 抓包验真</strong> (<code>campusguard-verify</code>)：直观验证出口 TTL、IPID、UA 与 TCP Timestamp 抹除效果。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>内置网络生态套件 <span class="pill amber">开箱即用</span></h3>
+        <ul class="inspector-list">
+          <li><strong>代理与加速</strong>：<code>luci-app-homeproxy</code> (<code>sing-box</code>)、<code>luci-app-sqm</code> (CAKE 队列)。</li>
+          <li><strong>限速共存补丁</strong>：<code>Handles.sh</code> 修补 <code>luci-app-eqos</code>，使其与 <code>br-lan</code> 上的 <code>clsact</code>/eBPF 和谐共存。</li>
+          <li><strong>局域网管理</strong>：<code>arpbind</code>、<code>nlbwmon</code> 流量统计、<code>upnp</code>、<code>autoreboot</code>、<code>openssh-sftp-server</code>。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 5: HARDWARE & CI/CD ==================== -->
+  <section class="panel" id="tab-cicd">
+    <div class="sec-header">
+      <h2 class="sec-title">多架构硬件支持矩阵 &amp; GitHub Actions CI/CD</h2>
+      <span class="sec-sub">参考 VIKINGYFY/OpenWRT-CI 构建范式，全自动编译、KVM 端到端测试与限速安全发布</span>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:165px;">硬件平台</th>
+            <th style="width:210px;">配置文件 / 工作流</th>
+            <th>覆盖芯片与专属构建特性</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>X86 (x86_64)</strong></td>
+            <td><code>X86.txt</code> · <code>X86-BUILD.yml</code></td>
+            <td>同步产出 <code>.img.gz</code> / <code>.qcow2</code> / <code>.vmdk</code> 镜像；触发 <strong>KVM 38 项 E2E 自动化测试</strong> (<code>Scripts/test-x86-vm.sh</code>)。</td>
+          </tr>
+          <tr>
+            <td><strong>MediaTek (ARM64)</strong></td>
+            <td><code>MEDIATEK-WIFI-YES/NO.txt</code> · <code>MTK-ALL.yml</code></td>
+            <td>覆盖 MT7981 / MT7986 / MT7987 / MT7988，共计 <strong>65 个设备 Profile</strong>（含 61 款带 Wi-Fi 机型）。</td>
+          </tr>
+          <tr>
+            <td><strong>Qualcomm AX</strong></td>
+            <td><code>IPQ60XX/IPQ807X-WIFI-YES/NO</code> · <code>QCA-ALL.yml</code></td>
+            <td><code>WIFI-NO</code> 分支自动将 Q6 DTS 修补为 <code>nowifi.dtsi</code>，释放数百 MB 宝贵内存用于高级网络服务。</td>
+          </tr>
+          <tr>
+            <td><strong>Qualcomm BE</strong></td>
+            <td><code>IPQ53XX</code> / <code>IPQ95XX</code> · <code>QCB-ALL.yml</code></td>
+            <td>面向 Wi-Fi 7 新一代高通路由平台构建。</td>
+          </tr>
+          <tr>
+            <td><strong>Rockchip (ARM64)</strong></td>
+            <td><code>ROCKCHIP</code> · <code>ARM-ALL.yml</code></td>
+            <td>覆盖 RK3328 / RK3568 / RK3588 系列软路由与开发板。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3 style="font-size:16px; margin-bottom:12px;">WRT-CORE.yml 自动化构建与发布流水线</h3>
+    <div class="ci-flow">
+      <div class="ci-step">
+        <div class="ci-step-num">STEP 01 · 初始化</div>
+        <h4>拉取源码 &amp; 合并配置</h4>
+        <p>拉取 Linux 6.18 源码树，合并 <code>GENERAL.txt</code> 与各平台专属 <code>Config/*.txt</code>。</p>
+      </div>
+      <div class="ci-step">
+        <div class="ci-step-num">STEP 02 · 包注入</div>
+        <h4>Packages.sh 集成</h4>
+        <p>注入 <code>campusguard</code>、<code>campusauth</code>、<code>ua2f-rs</code>、<code>luci-theme-vantage</code> 与生态插件。</p>
+      </div>
+      <div class="ci-step">
+        <div class="ci-step-num">STEP 03 · 源码修补</div>
+        <h4>Settings.sh &amp; Handles.sh</h4>
+        <p>配置 <code>192.168.100.1</code> / <code>CST-8</code>，修补 <code>uarf-core</code> <code>ct_mark</code> 掩码与 <code>eqos</code> <code>clsact</code> 兼容。</p>
+      </div>
+      <div class="ci-step">
+        <div class="ci-step-num">STEP 04 · 编译与测试</div>
+        <h4>固件编译 + KVM E2E</h4>
+        <p>多线程构建固件；X86 镜像自动启动 KVM 跑通 38 项防检测与策略路由断言。</p>
+      </div>
+      <div class="ci-step">
+        <div class="ci-step-num">STEP 05 · 归档发布</div>
+        <h4>限速重试 Release</h4>
+        <p>打包 <code>bootloaders-*.tar.gz</code>，采用节流 + 重试的 <code>gh release create/upload</code> 规避 GitHub 速率限制。</p>
+      </div>
+      <div class="ci-step">
+        <div class="ci-step-num">STEP 06 · 定时维护</div>
+        <h4>自动清理任务</h4>
+        <p><code>Auto-Clean.yml</code> (每日 04:00 CST) 清理旧产物，<code>Cache-Clean.yml</code> (每周一 03:30 CST) 清理构建缓存。</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>CampusWRT-CI · 架构梳理视图（纯离线单文件 HTML，无外部依赖）</span>
+    <span>代码仓：NeolnaX/CampusWRT-CI · 核心栈：Linux 6.18 / nftables / Rust uarf-core / Aya eBPF</span>
+  </footer>
+</div>
+
+<script>
+// ==================== MODULE DATA (TAB 1) ====================
+const MODULES = {
+  "luci-overview": {
+    layer: "L5 · LuCI 交互层",
+    title: "防检测策略总览 (overview.js)",
+    summary: "CampusGuard 主控制面板，集中管理防检测核心开关、DNS 上游模式、DHCP 伪装与双终端分流策略。",
+    points: [
+      "支持一键切换 DNS 上游模式：加密 DoH（含校内直通）或校园网 DHCP 直通",
+      "可视化配置 UA 改写、DPI Desync、TTL 归一化、IPv6 拒绝与 QUIC 控制（默认放行）",
+      "支持自定义校园网直通域名（配合 DHCP Option 15 自动发现）与游戏 CDN 绕过列表",
+      "内置双终端拓扑状态展示及 fallback / strict 防泄露模式切换"
+    ],
+    files: ["Packages/campusguard/luci-app-campusguard/htdocs/luci-static/resources/view/campusguard/overview.js"]
+  },
+  "luci-clients": {
+    layer: "L5 · LuCI 交互层",
+    title: "终端指纹识别与管控 (clients.js)",
+    summary: "实时展示局域网已连接终端的操作系统识别结果、分流归属，并提供单终端精细管控。",
+    points: [
+      "展示 DHCP Option 60 / Hostname 与 TTL 综合识别出的 PC / 手机终端标签",
+      "支持对单个终端手动覆盖分流出口（强制走 PC 口或手机口）",
+      "提供一键禁网（写入 @banned_ips / @banned_macs）与单 IP KB/s 级速率限制"
+    ],
+    files: ["Packages/campusguard/luci-app-campusguard/htdocs/luci-static/resources/view/campusguard/clients.js"]
+  },
+  "luci-verify": {
+    layer: "L5 · LuCI 交互层",
+    title: "防检测实时验真 (verify.js)",
+    summary: "内置端到端验证面板，直接从路由器内核态与 WAN 出口抓包验证防检测是否真实生效。",
+    points: [
+      "实时读取 Aya eBPF TCX 挂载状态与 Rust uarf-core NFQUEUE 队列计数",
+      "统计 4 组 nftset 动态集合命中数与规则链数据包计数",
+      "调用 campusguard-verify 在 WAN 口执行 5 秒抓包，检查出口 TTL、IPID、TCP TS 与 HTTP UA"
+    ],
+    files: ["Packages/campusguard/luci-app-campusguard/htdocs/luci-static/resources/view/campusguard/verify.js", "Packages/campusguard/campusguard/files/usr/bin/campusguard-verify"]
+  },
+  "luci-diag": {
+    layer: "L5 · LuCI 交互层",
+    title: "新手向导与全链路诊断 (diag.js)",
+    summary: "面向高校新手的 3 步配置向导与 7 项自动化排障工具，支持 5 项常见问题一键修复。",
+    points: [
+      "3 步新手向导：快速完成接口检测、防检测模板应用与校园认证引导",
+      "7 项全链路诊断：动态扫描所有活跃 WAN 接口、eBPF/UARF、DNS/DoH、conntrack 与路由表",
+      "5 项一键修复：自动重载防火墙、重建 nftset、刷新 conntrack、恢复默认安全配置"
+    ],
+    files: ["Packages/campusguard/luci-app-campusguard/htdocs/luci-static/resources/view/campusguard/diag.js", "Packages/campusguard/campusguard/files/usr/bin/campus-diag"]
+  },
+  "luci-auth": {
+    layer: "L5 · LuCI 交互层",
+    title: "校园认证管理台 (luci-app-campusauth)",
+    summary: "统一管理 8 种校园网认证客户端、PortalRelay 临时放行、断网保活与定时上下线计划。",
+    points: [
+      "支持 MentoHUST、MiniEAP、DogCom、ATClient、eSurfing、WebLogin、NetKeeper 一站式切换",
+      "集成 PortalRelay 限时放行开关，方便完成带验证码或微信扫码的网页认证",
+      "配置外网 Watchdog 探活周期及 Cron 夜间断网/早间自动重拨"
+    ],
+    files: ["Packages/campusauth/luci-app-campusauth/"]
+  },
+  "cg-ctrl": {
+    layer: "L4 · 策略编排层",
+    title: "CampusGuard 编排与热插拔自愈",
+    summary: "通过 procd 服务脚本与 netifd hotplug 事件钩子，确保每次 WAN 拨号或重连后规则与动态集合无缝衔接。",
+    points: [
+      "所有运行态缓存与规则片段均生成在 /tmp，实现零闪存磨损",
+      "70-campusguard 监听 WAN ifup/ifupdate 事件，自动更新校内 DNS 直通与双终端路由",
+      "触发重载时执行 conntrack -F 清理旧连接状态，防止漏检旧流继续外泄"
+    ],
+    files: ["Packages/campusguard/campusguard/files/etc/init.d/campusguard", "Packages/campusguard/campusguard/files/etc/hotplug.d/iface/70-campusguard", "Packages/campusguard/campusguard/files/etc/config/campusguard"]
+  },
+  "dual-wan-ctrl": {
+    layer: "L4 · 策略编排层",
+    title: "双终端拓扑适配器 (dual_wan.sh)",
+    summary: "自动适配三种物理/虚拟双 WAN 拓扑，独立维护 PC (表 1000) 与 Mobile (表 1001) 两张策略路由表。",
+    points: [
+      "自动识别 wifi_sta (wwan/trm_wwan)、dual_nic (双物理口) 或 macvlan (cg_wan_mb VEPA 持久化 MAC)",
+      "联动 DHCP 分类钩子 50-campusguard-classify 实时写入 @dhcp_pc_ips / @dhcp_mb_ips",
+      "支持 fallback 容灾回退与 strict (blackhole) 严格防泄露两种策略"
+    ],
+    files: ["Packages/campusguard/campusguard/files/lib/campusguard/dual_wan.sh"]
+  },
+  "dns-ctrl": {
+    layer: "L4 · 策略编排层",
+    title: "DNS / DoH / NTP 编排 (dns_rules.sh)",
+    summary: "统一管理 dnsmasq-full 配置、国内双 DoH 上游、校内域名直通、4 组动态 nftset 以及 NTP 防指纹同步。",
+    points: [
+      "支持 doh（AliDNS 5053 + DNSPod 5054 + 校内直通）与 campus_dhcp 两种上游模式",
+      "自动解析 WAN 口 DHCP Option 15 search 域名，无需手工填表即可直通校内教务/内网域名",
+      "filter_https=0 保持默认放行，配合 filter_aaaa 与遥测域名屏蔽列表提升校园网体验"
+    ],
+    files: ["Packages/campusguard/campusguard/files/lib/campusguard/dns_rules.sh"]
+  },
+  "dhcp-ctrl": {
+    layer: "L4 · 策略编排层",
+    title: "原生 netifd WAN DHCP 指纹伪装",
+    summary: "无需替换 DHCP 客户端，直接通过 OpenWrt 原生 netifd 参数伪装路由器向校园网发出的 DHCP 请求指纹。",
+    points: [
+      "伪装 Option 12 (Hostname)、Option 55 (Parameter Request List) 与 Option 60 (Vendor Class)",
+      "PC 出口模拟 Windows (MSFT 5.0)，手机副线模拟 Android (android-dhcp-16)",
+      "避免校园网 DHCP 服务器通过 OpenWrt/udhcpc 特征直接识别出路由器"
+    ],
+    files: ["Packages/campusguard/campusguard/files/etc/init.d/campusguard"]
+  },
+  "ca-ctrl": {
+    layer: "L4 · 策略编排层",
+    title: "CampusAuth 认证守护与保活",
+    summary: "模块化封装各类高校认证客户端，配合外网探活与定时脚本实现 7×24 小时无人值守在线。",
+    points: [
+      "watchdog_runner.sh 定期探测外网连通性，异常自动重启认证客户端或重拨接口",
+      "portalrelay.sh 管理临时直通会话与到期自动回收，避免忘记关闭导致暴露",
+      "campus-auto-ifup / ifdown 对接 Cron，自动适配高校定时断网策略"
+    ],
+    files: ["Packages/campusauth/campusauth/files/etc/init.d/campusauth", "Packages/campusauth/campusauth/files/lib/campusauth/portalrelay.sh", "Packages/campusauth/campusauth/files/lib/campusauth/watchdog_runner.sh"]
+  },
+  "ebpf-engine": {
+    layer: "L3 · 核心数据面引擎",
+    title: "Aya eBPF TCX 核内引擎 (uarf-ebpf)",
+    summary: "基于 Linux 6.18 原生 BPF_SYSCALL 与 TCX 挂载点，在 br-lan ingress 阶段零拷贝完成 L3/L4 反指纹重写。",
+    points: [
+      "IPID=0 归零（严格遵循 RFC 6864，仅对 DF=1 数据包操作，保障分片安全）",
+      "实时剥离 TCP SYN Timestamp 选项，消除主机开机时长与时钟偏移指纹",
+      "TCP SYN Window=65535 归一化，统一多设备初始窗口特征",
+      "当仅启用 eBPF L3 且关闭 UA/Desync 时，自动跳过 NFQUEUE 实现纯核内线速转发"
+    ],
+    files: ["NeolnaX/ua2f-rs (uarf-ebpf)", "Scripts/Handles.sh"]
+  },
+  "uarf-engine": {
+    layer: "L3 · 核心数据面引擎",
+    title: "Rust 多核流式引擎 (uarf-core)",
+    summary: "内存占用仅约 2–3 MiB 的 Rust NFQUEUE 用户态引擎，负责 L7 HTTP UA 改写与抗 DPI 干扰。",
+    points: [
+      "多核流式 DFA 状态机解析 HTTP Header，支持等长 'F' 填充 (f_fill) 或自定义 UA 替换",
+      "支持 DPI Desync（desync_reorder 乱序分片 + desync_inject TTL 1–8 假包注入）",
+      "编译期注入 ct_mark 高4位保留补丁，与双终端策略路由完全兼容",
+      "利用 ct_mark 状态码 43/44/45 将非 HTTP 流与长连接卸载回内核，大幅降低 CPU 占用"
+    ],
+    files: ["NeolnaX/ua2f-rs (uarf-core)", "Scripts/Handles.sh"]
+  },
+  "nft-engine": {
+    layer: "L3 · 核心数据面引擎",
+    title: "纯净 nftables 规则表 (table inet campusguard)",
+    summary: "完全摒弃已淘汰的 iptables 与核外 .ko 模块，用 7 条优先级严密的 nftables 链贯通整个转发路径。",
+    points: [
+      "7 条核心链：prerouting_classify / prerouting_nat / input_guard / forward_guard / output_guard / postrouting_uarf / postrouting_mangle",
+      "NFQUEUE 规则带 bypass 标志：即使 uarf-core 短暂重启也不会导致全网断流",
+      "ICMP 严格放行 frag-needed (PMTUD 路径 MTU 发现)，仅丢弃 unreachable/redirect",
+      "postrouting_mangle 统一 DSCP=cs0，并对 32 < TTL < 250 区间设置 128/64，保护 tracert 与控制报文"
+    ],
+    files: ["Packages/campusguard/campusguard/files/etc/init.d/campusguard"]
+  },
+  "nftset-engine": {
+    layer: "L3 · 核心数据面引擎",
+    title: "dnsmasq-full 动态 nftset",
+    summary: "通过 dnsmasq-full 原生 nftset 指令，将域名解析结果毫秒级写入内核集合供 nftables 精确匹配。",
+    points: [
+      "维护 @game_cdn_ips、@pc_only_ips、@mobile_only_ips、@dpi_drop_udp_ips 四大集合",
+      "彻底解决手游大包/游戏 CDN 走 NFQUEUE 导致下载慢或超时的问题",
+      "重载规则时保留既有集合元素，避免业务连接瞬间中断"
+    ],
+    files: ["Packages/campusguard/campusguard/files/lib/campusguard/dns_rules.sh"]
+  },
+  "conntrack-engine": {
+    layer: "L3 · 核心数据面引擎",
+    title: "Conntrack 隔离与硬件卸载防旁路",
+    summary: "防止硬件加速引擎绕过内核防检测流水线，同时保证规则切换后旧连接不残留。",
+    points: [
+      "自动关闭 HWNAT / Software Flow Offloading 及高通 NSS ECM，杜绝数据包绕过 nftables/eBPF",
+      "Makefile 与 GENERAL.txt 强制集成 conntrack 工具，重载策略自动清理历史连接跟踪表",
+      "搭配 OS 级 sysctl 优化 UDP conntrack 超时与 TCP 缓冲区"
+    ],
+    files: ["Packages/campusguard/campusguard/Makefile", "Config/GENERAL.txt"]
+  },
+  "eco-proxy": {
+    layer: "L2 · 生态与运维层",
+    title: "HomeProxy (sing-box)",
+    summary: "内置新一代 sing-box 内核的 LuCI 代理插件，与 CampusGuard 规则链协同工作。",
+    points: [
+      "支持主流加密代理协议与灵活分流规则",
+      "通过清晰的 nftables 优先级设计，避免与防检测打标链产生冲突"
+    ],
+    files: ["Config/GENERAL.txt", "Scripts/Packages.sh"]
+  },
+  "eco-qos": {
+    layer: "L2 · 生态与运维层",
+    title: "SQM (CAKE) + eQoS 带宽管理",
+    summary: "兼顾多人宿舍抢带宽治理与低延迟游戏体验，专门修补了与 eBPF 的底层冲突。",
+    points: [
+      "内置 luci-app-sqm (CAKE) 有效抑制校园网高峰期 Bufferbloat 延迟抖动",
+      "Handles.sh 修补 luci-app-eqos，避免其粗暴清空 br-lan 的 clsact 队列导致 eBPF 失效"
+    ],
+    files: ["Config/GENERAL.txt", "Scripts/Handles.sh"]
+  },
+  "eco-travelmate": {
+    layer: "L2 · 生态与运维层",
+    title: "Travelmate 无线中继管理",
+    summary: "与双终端 wifi_sta 模式深度配合，自动维护路由器作为无线客户端连接校园 Wi-Fi 副线。",
+    points: [
+      "自动扫描并重连指定校园网 SSID (wwan / trm_wwan)",
+      "配合 CampusAuth 副线 WebLogin 实现无线手机口全自动上线"
+    ],
+    files: ["Config/GENERAL.txt", "Packages/campusguard/campusguard/files/lib/campusguard/dual_wan.sh"]
+  },
+  "eco-ops": {
+    layer: "L2 · 生态与运维层",
+    title: "网络排障与基础运维工具箱",
+    summary: "预装轻量级抓包、流量监控与系统维护工具，方便在宿舍场景下快速定位故障。",
+    points: [
+      "内置 tcpdump-mini、ethtool、jq、conntrack，支撑 campus-diag 与 5 秒抓包验真",
+      "集成 luci-app-arpbind、luci-app-nlbwmon、luci-app-upnp、luci-app-autoreboot、openssh-sftp-server"
+    ],
+    files: ["Config/GENERAL.txt"]
+  },
+  "hw-kernel": {
+    layer: "L1 · 内核与硬件底座",
+    title: "Linux 6.18 内核基线",
+    summary: "紧跟最新长期内核特性，以原生内核机制替代脆弱的第三方内核模块。",
+    points: [
+      "启用 CONFIG_BPF_SYSCALL=y 与 kmod-sched-bpf，原生承载 Aya eBPF TCX",
+      "默认 LAN IP 192.168.100.1，时区 Asia/Shanghai (CST-8)，避免与常见光猫/校园网段冲突"
+    ],
+    files: ["Config/GENERAL.txt", "Scripts/Settings.sh"]
+  },
+  "hw-targets": {
+    layer: "L1 · 内核与硬件底座",
+    title: "五大跨架构硬件矩阵",
+    summary: "一套代码与策略框架，跨架构编译覆盖 X86 与主流 ARM64 路由器平台。",
+    points: [
+      "X86 (x86_64)、MediaTek (65 Profiles)、Qualcomm AX (IPQ60XX/807X)、Qualcomm BE (IPQ53XX/95XX)、Rockchip",
+      "Qualcomm AX WIFI-NO 分支自动打补丁切换 nowifi.dtsi 释放 Q6 射频内存"
+    ],
+    files: ["Config/", "Scripts/Handles.sh"]
+  },
+  "hw-ci": {
+    layer: "L1 · 内核与硬件底座",
+    title: "GitHub Actions CI/CD 与 KVM E2E",
+    summary: "全自动化编译、端到端功能回归与防限速发布体系，保障每次提交可用。",
+    points: [
+      "X86 编译产物自动拉起 KVM 虚拟机执行 38 项端到端断言 (Scripts/test-x86-vm.sh)",
+      "WRT-CORE.yml 自动归档 Bootloader 压缩包，并使用节流重试逻辑上传 GitHub Release"
+    ],
+    files: [".github/workflows/WRT-CORE.yml", "Scripts/test-x86-vm.sh"]
+  }
+};
+
+function renderInspector(modKey) {
+  const m = MODULES[modKey];
+  if (!m) return;
+  const el = document.getElementById("modInspector");
+  el.innerHTML = `
+    <span class="inspector-badge">${m.layer}</span>
+    <h3>${m.title}</h3>
+    <p class="inspector-summary">${m.summary}</p>
+    <div class="inspector-sec">
+      <h4>核心机制与特性</h4>
+      <ul class="inspector-list">
+        ${m.points.map(p => `<li>${p}</li>`).join("")}
+      </ul>
+    </div>
+    <div class="inspector-sec">
+      <h4>对应源码 / 配置路径</h4>
+      <div class="file-chips">
+        ${m.files.map(f => `<span class="code-chip">${f}</span>`).join("")}
+      </div>
+    </div>
+  `;
+}
+
+document.querySelectorAll(".mod-card").forEach(card => {
+  card.addEventListener("click", () => {
+    document.querySelectorAll(".mod-card").forEach(c => c.classList.remove("selected"));
+    card.classList.add("selected");
+    renderInspector(card.dataset.mod);
+  });
+});
+renderInspector("luci-overview");
+
+// ==================== PACKET PIPELINE STAGES (TAB 2) ====================
+const STAGES = {
+  client: {
+    title: "LAN 终端接入层 (br-lan / ppp*)",
+    pills: [{text: "入口流量", cls: ""}, {text: "多操作系统混杂", cls: "indigo"}],
+    desc: "宿舍内的 Windows PC、macOS、Android/iOS 手机与游戏主机经由 br-lan（或内网 PPPoE Server 的 ppp* 接口）进入路由器，携带各不相同的初始 TTL、IPID、TCP Timestamp、Window 大小与 HTTP User-Agent。",
+    rules: [
+      "通过 50-campusguard-classify 在 DHCP 分配阶段提前采集 Option 60 与 Hostname",
+      "为后续双终端识别与终端管理面板提供实时指纹元数据"
+    ]
+  },
+  ebpf: {
+    title: "Aya eBPF TCX 核内速通 (uarf-ebpf)",
+    pills: [{text: "Hook: br-lan TCX ingress", cls: "emerald"}, {text: "零拷贝核内重写", cls: ""}],
+    desc: "数据包刚进入 br-lan 即在内核态完成 L3/L4 特征归一化，无需拷贝到用户态，吞吐极高且不依赖任何外部 .ko 模块。",
+    rules: [
+      "IPID 归零：仅对 DF=1 的 IPv4 包清零 IPID（遵循 RFC 6864，避免破坏合法分片包）",
+      "TCP SYN Timestamp 选项剥离：彻底消除多设备开机时长差值检测",
+      "TCP SYN Window=65535 归一化：抹平不同操作系统的初始窗口指纹",
+      "eBPF 生效时自动设置 per_packet_l3=0，避免用户态重复处理"
+    ]
+  },
+  classify: {
+    title: "prerouting_classify — 终端管控与 4 级 OS 分类",
+    pills: [{text: "Hook: prerouting", cls: "indigo"}, {text: "Priority: mangle - 10", cls: ""}],
+    desc: "在路由决策前执行禁网拦截，并为每个新连接写入高 4 位 ct mark，决定数据包归属 PC 路由表 (1000) 还是 Mobile 路由表 (1001)。",
+    rules: [
+      "优先丢弃命中 @banned_ips 与 @banned_macs 的违规/禁用终端流量",
+      "4 级优先级判定：① @manual_pc/mb_ips → ② @pc/mobile_only_ips → ③ @dhcp_pc/mb_ips → ④ TTL 兜底 (≤64 手机 / >64 PC)",
+      "标记写入高 4 位 (0x10000000 / 0x20000000)，与低 28 位 UARF 卸载码互不干扰"
+    ]
+  },
+  nat: {
+    title: "prerouting_nat — DNS / DoT / NTP 透明劫持",
+    pills: [{text: "Hook: prerouting", cls: "amber"}, {text: "Priority: dstnat - 30", cls: ""}],
+    desc: "强制收拢局域网私自配置的公共 DNS 与外部 NTP 请求，防止应用硬编码 DNS 绕过 nftset 分流或暴露时钟偏差。",
+    rules: [
+      "UDP/53 重定向至路由器本地 dnsmasq-full 监听端口",
+      "TCP/53 与 DoT/853 重定向/拦截，防止绕过域名分类与 DoH 上游",
+      "UDP/123 (br-lan + ppp*) 全部劫持至本地 sysntpd，统一全网时钟基线"
+    ]
+  },
+  forward: {
+    title: "forward_guard — 转发安全防线与协议治理",
+    pills: [{text: "Hook: forward", cls: "rose"}, {text: "Priority: filter - 5", cls: ""}],
+    desc: "在转发核心链执行速率限制、探测特征丢弃、IPv6 防泄露回退，同时精细保护 PMTUD 避免大包黑洞。",
+    rules: [
+      "单 IP KB/s 级 limit rate over 限速与禁网二次兜底",
+      "精准丢弃命中 @dpi_drop_udp_ips 的校园网防共享探测 UDP 流量；block_quic 默认为 0 保障现代应用",
+      "ipv6_guard 使用 reject with icmpv6 adm-prohibited 令终端毫秒级回退 IPv4（避免静默丢包卡顿）",
+      "ICMP 显式放行 frag-needed (保护路径 MTU 发现)，仅丢弃 destination-unreachable / redirect；可选丢弃低 TTL (<70) ICMP"
+    ]
+  },
+  inout: {
+    title: "input_guard & output_guard — 路由器本机防护",
+    pills: [{text: "Hook: input / output", cls: ""}, {text: "Priority: filter - 5", cls: ""}],
+    desc: "保护路由器自身控制面与出站探测面，避免路由自身发送的异常 ICMP 报文暴露NAT存在。",
+    rules: [
+      "input_guard：对发往本机的非预期 TCP/53 响应 reject with tcp reset",
+      "output_guard：路由器自身出站 ICMP 同样放行 frag-needed，丢弃 unreachable 与 redirect"
+    ]
+  },
+  uarf: {
+    title: "postrouting_uarf — 智能绕过与 NFQUEUE 调度",
+    pills: [{text: "Hook: postrouting", cls: ""}, {text: "Priority: mangle - 5", cls: "indigo"}],
+    desc: "在数据包离开路由器前，智能筛选真正需要 L7 HTTP 检测的流量送入 Rust 引擎，其余大流量全部直通内核。",
+    rules: [
+      "PortalRelay 豁免 (0x200cf) 与 eBPF 标记同步 (0x2002c/d/e)",
+      "命中 @game_cdn_ips（腾讯/米哈游/Steam/B站/网易等）直接放行，彻底解决手游下载失败",
+      "非 HTTP 卸载流 (ct mark & 0x0fffffff == 43) 跳过队列；纯 eBPF L3 且关闭 UA/Desync 时跳过整条链",
+      "双 WAN 拆分独立队列池 (PC: 10010-10011 / Mobile: 10020-10021) 并开启 bypass 防故障断网"
+    ]
+  },
+  "uarf-core": {
+    title: "Rust uarf-core — 多核流式 DFA 与 DPI Desync",
+    pills: [{text: "用户态 NFQUEUE", cls: "emerald"}, {text: "内存 ~2–3 MiB", cls: ""}],
+    desc: "轻量级 Rust 并发引擎接收 postrouting_uarf 送来的 HTTP 首包，完成 User-Agent 改写与反深度包检测分片干扰。",
+    rules: [
+      "流式 DFA 状态机支持跨 TCP 分段匹配 User-Agent，提供等长 'F' 填充 (f_fill) 或自定义 UA",
+      "支持 desync_reorder 乱序与 desync_inject (TTL 1–8) 混淆校园网旁路 DPI 重组",
+      "保留高 4 位 ct mark (0xf000_0000)，仅更新低位卸载状态码 (43/44/45)"
+    ]
+  },
+  mangle: {
+    title: "postrouting_mangle — 出口 TTL 与 DSCP 归一化",
+    pills: [{text: "Hook: postrouting", cls: "purple"}, {text: "Priority: mangle", cls: ""}],
+    desc: "数据包发往校园网前的最后一道整形关卡，统一出口 IP 头特征并保护正常网络诊断工具。",
+    rules: [
+      "统一将 IP DSCP 清零为 cs0，抹除视频/游戏客户端自带的 QoS 差异标记",
+      "按出口改写 TTL：PC 出口设为 128，Mobile 出口设为 64",
+      "严格限定改写区间为 32 < ip ttl < 250，完整保留 tracert 探测包与高 TTL 控制报文"
+    ]
+  },
+  egress: {
+    title: "双 WAN 独立出口 → 校园网网关",
+    pills: [{text: "WAN1 PC (128)", cls: "indigo"}, {text: "WAN2 Mobile (64)", cls: "amber"}],
+    desc: "经过全链路整形后，PC 与手机流量分别携带高度一致的操作系统画像进入校园网网关，在 DPI 与计费系统视角下等同于两台合规单终端。",
+    rules: [
+      "WAN1 (表 1000)：TTL=128 + MSFT 5.0 DHCP 指纹 + 独立 PC 账号",
+      "WAN2 (表 1001)：TTL=64 + android-dhcp-16 DHCP 指纹 + 独立手机账号"
+    ]
+  }
+};
+
+function renderStage(key) {
+  const s = STAGES[key];
+  if (!s) return;
+  const el = document.getElementById("stageDetail");
+  el.innerHTML = `
+    <div>
+      <h3 style="font-size:17px; margin-bottom:6px;">${s.title}</h3>
+      <div class="stage-meta">
+        ${s.pills.map(p => `<span class="pill ${p.cls}">${p.text}</span>`).join("")}
+      </div>
+      <p style="font-size:13.5px; color:var(--text-muted);">${s.desc}</p>
+    </div>
+    <div>
+      <h4 style="font-size:12px; text-transform:uppercase; letter-spacing:0.6px; color:var(--text-dim); margin-bottom:8px;">关键规则与工程细节</h4>
+      <ul class="inspector-list">
+        ${s.rules.map(r => `<li>${r}</li>`).join("")}
+      </ul>
+    </div>
+  `;
+}
+
+document.querySelectorAll(".svg-node").forEach(node => {
+  node.addEventListener("click", () => {
+    document.querySelectorAll(".svg-node").forEach(n => n.classList.remove("active"));
+    node.classList.add("active");
+    renderStage(node.dataset.stage);
+  });
+});
+renderStage("ebpf");
+
+// ==================== DNS MODE SWITCHER (TAB 3) ====================
+const DNS_MODES = {
+  doh: `
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:14px;">
+      <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:10px; padding:14px;">
+        <div style="font-weight:700; color:var(--blue); margin-bottom:6px;">公网域名 → 国内加密 DoH</div>
+        <p style="margin:0; font-size:13px;">通过 <code>https-dns-proxy</code> 走 <strong>AliDNS (223.5.5.5:5053)</strong> 与 <strong>DNSPod (1.12.12.12:5054)</strong>，彻底杜绝校园网明文 UDP/53 劫持与污染，同时保持国内 CDN 就近调度。</p>
+      </div>
+      <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:10px; padding:14px;">
+        <div style="font-weight:700; color:var(--emerald); margin-bottom:6px;">校内域名 → WAN DHCP DNS 直通</div>
+        <p style="margin:0; font-size:13px;">自动提取 WAN DHCP 分配的 DNS 服务器，将 <code>*.edu.cn</code>、<strong>DHCP Option 15 <code>search</code> 搜索域</strong>（如内网教务/图书馆域）以及 <code>custom_campus_domains</code> 直通校内 DNS。</p>
+      </div>
+      <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:10px; padding:14px;">
+        <div style="font-weight:700; color:var(--amber); margin-bottom:6px;">过滤与 nftset 联动</div>
+        <p style="margin:0; font-size:13px;">同步执行 <code>filter_aaaa</code>（防 IPv6 解析超时）、<code>filter_https=0</code>、遥测域名拦截，并将解析结果实时注入 4 组 <code>nftset</code> 集合。</p>
+      </div>
+    </div>
+  `,
+  campus_dhcp: `
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:14px;">
+      <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:10px; padding:14px;">
+        <div style="font-weight:700; color:var(--amber); margin-bottom:6px;">全量直通校园网 DHCP DNS</div>
+        <p style="margin:0; font-size:13px;">适用于封锁公网 DoH 端口、或内网存在大量非 <code>.edu.cn</code> 私有域名的极端校园网环境。所有解析由 <code>dnsmasq-full</code> 直接转发给学校 WAN 口下发的 DNS。</p>
+      </div>
+      <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:10px; padding:14px;">
+        <div style="font-weight:700; color:var(--emerald); margin-bottom:6px;">热插拔自动刷新</div>
+        <p style="margin:0; font-size:13px;">由 <code>70-campusguard</code> 在每次 WAN 获取新租约后自动更新上游服务器列表，无需手工录入 IP。</p>
+      </div>
+      <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:10px; padding:14px;">
+        <div style="font-weight:700; color:var(--blue); margin-bottom:6px;">保留完整 nftset 分流能力</div>
+        <p style="margin:0; font-size:13px;">即使切到校园网直通模式，本地 <code>dnsmasq-full</code> 仍继续填充 <code>@game_cdn_ips</code> 等 4 组集合，手游直通与双终端域名绑定完全不受影响。</p>
+      </div>
+    </div>
+  `
+};
+
+function renderDnsMode(mode) {
+  document.getElementById("dnsModeContent").innerHTML = DNS_MODES[mode];
+}
+document.querySelectorAll(".mode-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    renderDnsMode(btn.dataset.dnsmode);
+  });
+});
+renderDnsMode("doh");
+
+// ==================== MAIN TABS ====================
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+  });
+});
+
+// ==================== THEME TOGGLE ====================
+const themeBtn = document.getElementById("themeToggle");
+themeBtn.addEventListener("click", () => {
+  document.body.classList.toggle("light");
+  const isLight = document.body.classList.contains("light");
+  themeBtn.textContent = isLight ? "🌙 切换深色主题" : "☀️ 切换浅色主题";
+});
+</script>
+</body>
+</html>

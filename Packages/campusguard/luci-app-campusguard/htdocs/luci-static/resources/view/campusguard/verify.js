@@ -41,7 +41,19 @@ return view.extend({
 			[ _('Aya eBPF TCX 钩子'), badge(st.ebpf_tc_active == 1, '已挂载', '未检测到') ],
 			[ _('UARF 核心 (ua2f-rs)'), badge(st.uarf_running == 1, '运行中 (NFQ=' + (st.nfq_bound || 0) + ')', '未运行') ],
 			[ _('nftables 调度'), 'campusguard=%s | uarf_nfq=%s'.format(st.nft_campusguard ? 'OK' : 'NO', st.nft_uarf ? 'OK' : 'NO') ],
-			[ _('Flow Offloading 安全'), badge(st.flow_offloading_sw == 0 && st.flow_offloading_hw == 0, '已关闭（安全）', '开启中（可能绕过防检测！）') ],
+			[ _('Flow Offloading / PPE 状态'), (function() {
+				var fm = st.flow_offload_mode || 'strict';
+				var ft = st.cg_flowtable_state || 0;
+				var fw4Off = (st.flow_offloading_sw == 0 && st.flow_offloading_hw == 0);
+				if (fm === 'selective_hw' || fm === 'selective_sw') {
+					var label = ft == 2 ? '选择性 PPE 硬件卸载中 (MTK/QCA)' : (ft == 1 ? '选择性软件卸载中' : '等待 WAN 就绪');
+					return badge(fw4Off, label, '警告：全局 fw4 卸载未关闭！');
+				}
+				if (fm === 'passthrough') {
+					return badge(true, '不干预模式 (fw4=' + (st.flow_offloading_sw || 0) + '/' + (st.flow_offloading_hw || 0) + ')', '');
+				}
+				return badge(fw4Off, '严格关闭（安全）', '开启中（可能绕过防检测！）');
+			})() ],
 			[ _('防火墙基线'), 'FORWARD=%s | SYN_FLOOD=%s'.format(st.firewall_forward || '-', st.firewall_syn_flood) ],
 			[ _('TCP 协议栈指纹'), 'timestamps=%s | ecn=%s | syn_retries=%s | ports=%s | cc=%s'.format(
 				st.sysctl_tcp_timestamps, st.sysctl_tcp_ecn, st.sysctl_syn_retries, st.sysctl_port_range || '-', st.sysctl_cc || '-') ],

@@ -40,7 +40,14 @@ config main 'main'
 	option ipv6_guard '1'
 	# Domain-based nftset DPI traffic split (game CDN UARF bypass + dual-WAN OS pinning + probe UDP drop)
 	option dpi_split '1'
-	# Safety for ARM HWNAT / Software Flow Offloading
+	# Hardware/Software Flow Offload Compatibility Mode:
+	# strict       = disable global fw4 offload & legacy ECM (strictest anti-detection; keeps switchdev & PPE SQM)
+	# selective_hw = disable global fw4 offload, enable CampusGuard selective hardware flowtable (MTK PPE & Qualcomm qca_ppe)
+	# selective_sw = disable global fw4 offload, enable CampusGuard selective software flowtable (X86 / Rockchip)
+	# passthrough  = do not touch system firewall flow_offloading settings
+	option flow_offload_mode 'strict'
+	option flow_offload_min_bytes '524288'
+	# Legacy flag kept for backward compatibility (superseded by flow_offload_mode)
 	option disable_flow_offload '1'
 	# DHCP Fingerprint: windows | android | none
 	option dhcp_fingerprint 'windows'

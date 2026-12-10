@@ -29,11 +29,23 @@ SYN_RET="$(cat /proc/sys/net/ipv4/tcp_syn_retries 2>/dev/null || echo -1)"
 CC_ALGO="$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null || echo unknown)"
 FLOW_SW="$(uci -q get firewall.@defaults[0].flow_offloading || echo 0)"
 FLOW_HW="$(uci -q get firewall.@defaults[0].flow_offloading_hw || echo 0)"
+FLOW_MODE="$(uci -q get campusguard.main.flow_offload_mode || true)"
+if [ -z "$FLOW_MODE" ]; then
+	[ "$(uci -q get campusguard.main.disable_flow_offload || echo 1)" = "0" ] && FLOW_MODE="passthrough" || FLOW_MODE="strict"
+fi
 FW_FWD="$(uci -q get firewall.@defaults[0].forward || echo unknown)"
 FW_SYN="$(uci -q get firewall.@defaults[0].syn_flood || echo 0)"
 
 NFT_CG=0
 nft list table inet campusguard >/dev/null 2>&1 && NFT_CG=1
+CG_FLOWTABLE=0
+if nft list flowtable inet campusguard cg_ft >/dev/null 2>&1; then
+	if nft list flowtable inet campusguard cg_ft 2>/dev/null | grep -q "flags offload"; then
+		CG_FLOWTABLE=2
+	else
+		CG_FLOWTABLE=1
+	fi
+fi
 NFT_UARF=0
 if nft list table inet campusguard 2>/dev/null | grep -q "chain postrouting_uarf"; then
 	NFT_UARF=1
@@ -119,6 +131,8 @@ if [ "$JSON_OUT" -eq 1 ]; then
   "nfq_bound": ${NFQ_BOUND:-0},
   "nft_campusguard": $NFT_CG,
   "nft_uarf": $NFT_UARF,
+  "flow_offload_mode": "$FLOW_MODE",
+  "cg_flowtable_state": ${CG_FLOWTABLE:-0},
   "flow_offloading_sw": ${FLOW_SW:-0},
   "flow_offloading_hw": ${FLOW_HW:-0},
   "firewall_forward": "$FW_FWD",
@@ -157,9 +171,9 @@ echo "================ CampusGuard Verification ================"
 echo "System      : $ARCH | Kernel $KVER | CC=$CC_ALGO"
 echo "Status      : enabled=$ENABLED | mode=$MODE"
 echo "eBPF / UARF : bpf_jit=$BPF_JIT | tcx_ebpf=$EBPF_TC_ACTIVE | uarf_running=$UARF_RUNNING (pid=${UARF_PID:-none}) | nfq_queues=$NFQ_BOUND"
-echo "nftables    : table campusguard=$NFT_CG | uarf_dispatch=$NFT_UARF"
+echo "nftables    : table campusguard=$NFT_CG | uarf_dispatch=$NFT_UARF | cg_flowtable=$CG_FLOWTABLE (0=off,1=sw,2=hw)"
 echo "DPI Split   : enabled=$DPI_SPLIT | game_cdn=$DPI_GAME_IPS | pc_pin=$DPI_PC_IPS | mb_pin=$DPI_MB_IPS | drop_udp=$DPI_DROP_IPS"
-echo "Hardening   : forward=$FW_FWD | syn_flood=$FW_SYN | flow_offload_sw=$FLOW_SW | flow_offload_hw=$FLOW_HW | icmp_drop_low_ttl=$ICMP_LOW_TTL"
+echo "Hardening   : forward=$FW_FWD | syn_flood=$FW_SYN | cg_offload_mode=$FLOW_MODE | fw4_offload=${FLOW_SW}/${FLOW_HW} | icmp_drop_low_ttl=$ICMP_LOW_TTL"
 echo "TCP Stack   : tcp_timestamps=$TCP_TS | tcp_ecn=$TCP_ECN | syn_retries=$SYN_RET | port_range=$PORT_RANGE"
 echo "WAN PC      : iface=$WAN_PC_IFACE dev=${WAN_PC_DEV:-none} ip=${WAN_PC_IP:-none} table1000_default=$T1000_DEF"
 echo "WAN Mobile  : iface=$WAN_MB_IFACE dev=${WAN_MB_DEV:-none} ip=${WAN_MB_IP:-none} table1001_default=$T1001_DEF"

@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: MIT
+// High-performance in-process rpcd ucode telemetry collector for CampusGuard.
+// Runs directly inside rpcd (zero shell forks for tmpfs/procfs reads) with an
+// 800ms in-memory micro-cache for nftables per-CPU lock-free counters.
+
+'use strict';
+
+import { readfile, popen } from 'fs';
+import { cursor } from 'uci';
+
+let _prev_cpu = null;
+let _nft_cache = null;
+let _nft_cache_ts = 0;
+
+function read_json_file(path) {
+	const raw = readfile(path);
+	if (!raw)
+		return null;
+	try {
+		return json(raw);
+	} catch (e) {
+		return null;
+	}
+}
+
+function read_int_file(path) {
+	const raw = readfile(path);
+	if (!raw)
+		return 0;
+	const n = +trim(raw);
+	return (n == n) ? n : 0;
+}
+
+function read_cpu_pct() {
+	const raw = readfile('/proc/stat');
+	if (!raw)
+		return 0;
+	const first = split(raw, '\n')[0] ?? '';
+	const parts = split(trim(first), /\s+/);
+	if (length(parts) < 5 || parts[0] != 'cpu')
+		return 0;
+	let idle = (+parts[4]) + (+(parts[5] ?? 0));
+	let total = 0;
+	for (let i = 1; i < length(parts); i++)
+		total += (+parts[i]);
+
+	let pct = 0;
+	if (_prev_cpu) {
+		const dt = total - _prev_cpu.total;
+		const di = idle - _prev_cpu.idle;
+		if (dt > 0)
+			pct = int(((dt - di) * 1000) / dt + 0.5) / 10;
+	}
+	_prev_cpu = { total, idle };
+	return pct;
+}
+
+function read_mem_info() {
+	const raw = readfile('/proc/meminfo');
+	let total = 0, avail = 0;
+	if (raw) {
+		for (let line in split(raw, '\n')) {
+			if (index(line, 'MemTotal:') == 0)
+				total = +(match(line, /(\d+)/)?.[1] ?? 0);
+			else if (index(line, 'MemAvailable:') == 0)
+				avail = +(match(line, /(\d+)/)?.[1] ?? 0);
+		}
+	}
+	return {
+		total_kb: total,
+		avail_kb: avail,
+		used_kb: total > avail ? (total - avail) : 0
+	};
+}
+
+function read_lease_map() {
+	const leases = {};
+	const raw = readfile('/tmp/dhcp.leases');
+	if (!raw)
+		return leases;
+	for (let line in split(raw, '\n')) {
+		const parts = split(trim(line), /\s+/);
+		if (length(parts) >= 4) {
+			const ip = parts[2];
+			const host = parts[3];
+			if (ip && host && host != '*')
+				leases[ip] = host;
+		}
+	}
+	return leases;
+}
+
+function read_nft_stats() {
+	const now = time();
+	if (_nft_cache && (now - _nft_cache_ts) < 1)
+		return _nft_cache;
+
+	const counters = {
+		cg_ban: { p: 0, b: 0 },
+		cg_quic: { p: 0, b: 0 },
+		cg_stun: { p: 0, b: 0 },
+		cg_dpi_udp: { p: 0, b: 0 },
+		cg_dns_tcp: { p: 0, b: 0 },
+		cg_httpdns: { p: 0, b: 0 },
+		cg_ipv6: { p: 0, b: 0 },
+		cg_icmp: { p: 0, b: 0 },
+		cg_flow_offload: { p: 0, b: 0 },
+		cg_ebpf_fast: { p: 0, b: 0 },
+		cg_ebpf_ua: { p: 0, b: 0 },
+		cg_desync_bypass: { p: 0, b: 0 },
+		cg_game_cdn: { p: 0, b: 0 },
+		cg_enc_bypass: { p: 0, b: 0 },
+		cg_non_http: { p: 0, b: 0 },
+		cg_nfq_pc: { p: 0, b: 0 },
+		cg_nfq_mb: { p: 0, b: 0 },
+		cg_dscp: { p: 0, b: 0 },
+		cg_ttl: { p: 0, b: 0 }
+	};
+	const sets = {
+		dhcp_pc_ips: 0,
+		dhcp_mb_ips: 0,
+		game_cdn_ips: 0,
+		pc_only_ips: 0,
+		mobile_only_ips: 0,
+		dpi_drop_udp_ips: 0,
+		banned_ips: 0
+	};
+
+	const fp = popen('nft -j list table inet campusguard 2>/dev/null');
+	if (fp) {
+		const raw = fp.read('all');
+		fp.close();
+		if (raw && length(raw) > 2) {
+			try {
+				const doc = json(raw);
+				const items = doc?.nftables ?? [];
+				for (let item in items) {
+					if (item.set && item.set.name && exists(sets, item.set.name)) {
+						sets[item.set.name] = length(item.set.elem ?? []);
+						continue;
+					}
+					if (!item.rule)
+						continue;
+					const rule = item.rule;
+					let tag = rule.comment;
+					let pkts = 0, bytes = 0, has_counter = false, is_flow_add = false;
+					for (let ex in (rule.expr ?? [])) {
+						if (ex.counter) {
+							pkts = +(ex.counter.packets ?? 0);
+							bytes = +(ex.counter.bytes ?? 0);
+							has_counter = true;
+						} else if (ex.flow) {
+							is_flow_add = true;
+						}
+					}
+					if (!has_counter)
+						continue;
+					if (!tag && is_flow_add)
+						tag = 'cg_flow_offload';
+					if (tag && exists(counters, tag)) {
+						counters[tag].p += pkts;
+						counters[tag].b += bytes;
+					}
+				}
+			} catch (e) {}
+		}
+	}
+
+	_nft_cache = { counters, sets };
+	_nft_cache_ts = now;
+	return _nft_cache;
+}
+
+function empty_uarf() {
+	return {
+		running: false,
+		ts: 0,
+		uptime_s: 0,
+		pid: 0,
+		queue_start: 0,
+		queues: 0,
+		ua_mode: 'none',
+		active_sessions: 0,
+		nfq: {
+			packets_seen: 0, l0_empty: 0, l1_hits: 0, not_http: 0,
+			keepalive: 0, close_offload: 0, ua_rewritten: 0, l3_mutated: 0,
+			ttl_rewritten: 0, ipid_zeroed: 0, tcp_ts_cleared: 0,
+			tcp_win_rewritten: 0, quic_blocked: 0, desync_reordered: 0,
+			desync_injected: 0, ct_destroyed: 0
+		},
+		ebpf: {
+			attached: false, iface: '', dir: '',
+			packets_seen: 0, ua_rewritten: 0, fallback_to_nfq: 0,
+			ttl_rewritten: 0, ipid_zeroed: 0, tcp_ts_cleared: 0,
+			tcp_win_rewritten: 0, quic_blocked: 0
+		},
+		totals: {
+			packets_seen: 0, ua_rewritten: 0, ttl_rewritten: 0,
+			ipid_zeroed: 0, tcp_ts_cleared: 0, tcp_win_rewritten: 0,
+			quic_blocked: 0
+		},
+		ua_samples: []
+	};
+}
+
+function merge_uarf(list, leases) {
+	const acc = empty_uarf();
+	const sample_map = {};
+
+	for (let entry in list) {
+		const inst = entry.data;
+		if (!inst)
+			continue;
+		acc.running = true;
+		if ((inst.ts ?? 0) > acc.ts) acc.ts = inst.ts;
+		if ((inst.uptime_s ?? 0) > acc.uptime_s) acc.uptime_s = inst.uptime_s;
+		acc.queues += +(inst.queues ?? 0);
+		acc.active_sessions += +(inst.active_sessions ?? 0);
+		acc.ua_mode = inst.ua_mode ?? acc.ua_mode;
+		if (!acc.pid && inst.pid) acc.pid = inst.pid;
+
+		for (let k in keys(acc.nfq))
+			acc.nfq[k] += +(inst.nfq?.[k] ?? 0);
+
+		if (inst.ebpf?.attached) {
+			acc.ebpf.attached = true;
+			acc.ebpf.iface = inst.ebpf.iface ?? '';
+			acc.ebpf.dir = inst.ebpf.dir ?? '';
+		}
+		for (let k in ['packets_seen', 'ua_rewritten', 'fallback_to_nfq', 'ttl_rewritten', 'ipid_zeroed', 'tcp_ts_cleared', 'tcp_win_rewritten', 'quic_blocked'])
+			acc.ebpf[k] += +(inst.ebpf?.[k] ?? 0);
+
+		for (let k in keys(acc.totals))
+			acc.totals[k] += +(inst.totals?.[k] ?? 0);
+
+		for (let s in (inst.ua_samples ?? [])) {
+			const ip = s.ip ?? 'unknown';
+			const ua = s.ua ?? '';
+			if (!ua)
+				continue;
+			const key = `${ip}\t${ua}`;
+			if (sample_map[key]) {
+				sample_map[key].hits += +(s.hits ?? 0);
+				if ((s.last_seen ?? 0) > sample_map[key].last_seen)
+					sample_map[key].last_seen = s.last_seen;
+			} else {
+				sample_map[key] = {
+					ip,
+					host: leases[ip] ?? '',
+					role: entry.role,
+					ua,
+					hits: +(s.hits ?? 0),
+					last_seen: +(s.last_seen ?? 0)
+				};
+			}
+		}
+	}
+
+	const arr = values(sample_map);
+	sort(arr, (a, b) => (b.last_seen - a.last_seen) || (b.hits - a.hits));
+	acc.ua_samples = slice(arr, 0, 32);
+	return acc;
+}
+
+const methods = {
+	get: {
+		call: function() {
+			const u = cursor();
+			u.load('campusguard');
+			const enabled = u.get('campusguard', 'main', 'enabled') == '1';
+			const mode = trim(readfile('/tmp/campusguard/active_mode') ?? '') || (u.get('campusguard', 'main', 'mode') ?? 'single_pc');
+			const ttl_target = +(u.get('campusguard', 'main', 'ttl_value') ?? 128);
+			const flow_mode = u.get('campusguard', 'main', 'flow_offload_mode') ?? 'strict';
+			const pc_ua = u.get('campusguard', 'main', 'pc_ua') ?? '';
+			const mb_ua = u.get('campusguard', 'main', 'mb_ua') ?? '';
+
+			const leases = read_lease_map();
+			const instances = [];
+			let uarf_pc = null, uarf_mb = null;
+
+			if (mode == 'dual_split') {
+				uarf_pc = read_json_file('/tmp/campusguard/uarf_stats_pc.json');
+				uarf_mb = read_json_file('/tmp/campusguard/uarf_stats_mb.json');
+				if (uarf_pc) push(instances, { role: 'PC', data: uarf_pc });
+				if (uarf_mb) push(instances, { role: 'MB', data: uarf_mb });
+			} else {
+				const single = read_json_file('/tmp/campusguard/uarf_stats.json');
+				if (single) push(instances, { role: mode == 'single_mb' ? 'MB' : 'PC', data: single });
+			}
+
+			const uarf = merge_uarf(instances, leases);
+			const nft = read_nft_stats();
+			const ct_count = read_int_file('/proc/sys/net/netfilter/nf_conntrack_count');
+			const ct_max = read_int_file('/proc/sys/net/netfilter/nf_conntrack_max');
+			const up_raw = readfile('/proc/uptime') ?? '0';
+			const sys_uptime = int(+(split(trim(up_raw), /\s+/)[0] ?? 0));
+
+			return {
+				ts: time(),
+				enabled,
+				mode,
+				ttl_target,
+				flow_mode,
+				target_ua: {
+					pc: pc_ua,
+					mb: mb_ua
+				},
+				system: {
+					cpu_pct: read_cpu_pct(),
+					mem: read_mem_info(),
+					conntrack_count: ct_count,
+					conntrack_max: ct_max,
+					uptime_s: sys_uptime
+				},
+				uarf,
+				dual: mode == 'dual_split' ? {
+					pc: uarf_pc ? {
+						pid: uarf_pc.pid ?? 0,
+						active_sessions: uarf_pc.active_sessions ?? 0,
+						ua_rewritten: uarf_pc.totals?.ua_rewritten ?? 0,
+						nfq_packets: uarf_pc.nfq?.packets_seen ?? 0,
+						ebpf_packets: uarf_pc.ebpf?.packets_seen ?? 0
+					} : null,
+					mb: uarf_mb ? {
+						pid: uarf_mb.pid ?? 0,
+						active_sessions: uarf_mb.active_sessions ?? 0,
+						ua_rewritten: uarf_mb.totals?.ua_rewritten ?? 0,
+						nfq_packets: uarf_mb.nfq?.packets_seen ?? 0,
+						ebpf_packets: uarf_mb.ebpf?.packets_seen ?? 0
+					} : null
+				} : null,
+				nft
+			};
+		}
+	}
+};
+
+return { 'luci.campusguard.stats': methods };

@@ -18,6 +18,14 @@
       "path": "campusguard/overview"
     }
   },
+  "admin/services/campusguard/stats": {
+    "title": "实时数据看板",
+    "order": 12,
+    "action": {
+      "type": "view",
+      "path": "campusguard/stats"
+    }
+  },
   "admin/services/campusguard/clients": {
     "title": "终端分类与管控",
     "order": 15,

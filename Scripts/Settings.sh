@@ -18,7 +18,7 @@ find ./feeds/luci/collections/ -type f -name "Makefile" -exec sed -i "/attendeds
 
 # Set default theme if not bootstrap
 if [ "$WRT_THEME" != "bootstrap" ]; then
-	find ./feeds/luci/collections/ -type f -name "Makefile" -exec sed -i "s/luci-theme-bootstrap/luci-theme-$WRT_THEME/g" {} + 2>/dev/null || true
+	find ./feeds/luci/collections/ -type f -name "Makefile" -exec sed -i -E "s/\+luci-theme-[a-z0-9_-]+/+luci-theme-$WRT_THEME/g; s/luci-theme-bootstrap/luci-theme-$WRT_THEME/g" {} + 2>/dev/null || true
 	echo "CONFIG_PACKAGE_luci-theme-$WRT_THEME=y" >> ./.config
 	echo "CONFIG_PACKAGE_luci-app-$WRT_THEME=y" >> ./.config
 	if [ "$WRT_THEME" = "maofan" ]; then

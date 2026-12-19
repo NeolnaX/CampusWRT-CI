@@ -69,9 +69,13 @@ cg_spawn_uarf_instance() {
 	local desync_inject="${12}"
 	local desync_inject_ttl="${13}"
 	local desync_ports="${14}"
+	local stats_file="${15:-}"
 
 	procd_open_instance "$name"
 	procd_set_param command "$UARF_BIN" -q "$q_start" -n "$q_count" --ttl 0 --bypass-intranet --preserve-mark-mask 0xf0000000
+	if [ -n "$stats_file" ]; then
+		procd_append_param command --stats-file "$stats_file" --stats-interval 2
+	fi
 	if [ "$ua_mode" != "f_fill" ] && [ -n "$ua_str" ]; then
 		procd_append_param command -f "$ua_str"
 	fi
@@ -245,6 +249,8 @@ start_service() {
 	cg_apply_dns_rules "$mode" "$dns_telemetry_block" "$dns_filter_aaaa" "$ntp_hijack" "$dpi_split" "$dns_campus_passthrough" "$wan_pc_iface" "$dns_upstream_mode" "$dns_block_httpdns" "$block_pcdn" "$ipv6_guard" "$ipv6_nat66"
 
 	# 6. Launch UARF (NeolnaX/ua2f-rs: Rust NFQUEUE Streaming HTTP DFA + Aya eBPF TCX + DPI Desync)
+	mkdir -p /tmp/campusguard
+	rm -f /tmp/campusguard/uarf_stats.json /tmp/campusguard/uarf_stats_pc.json /tmp/campusguard/uarf_stats_mb.json
 	if [ "$uarf_active" = "1" ]; then
 		if [ "$mode" = "dual_split" ]; then
 			# Dual-Terminal Mode:
@@ -252,16 +258,19 @@ start_service() {
 			# - uarf_mb (Mobile UA)
 			cg_spawn_uarf_instance "uarf_pc" "$pc_q_start" "$dual_q_cnt" "$ua_mode" "$pc_ua" \
 				"$ebpf_offload" "$lan_dev" "$ipid_enabled" "$tcpts_strip" "$tcpwin_norm" \
-				"$desync_reorder" "$desync_inject" "$desync_inject_ttl" "$desync_ports"
+				"$desync_reorder" "$desync_inject" "$desync_inject_ttl" "$desync_ports" \
+				"/tmp/campusguard/uarf_stats_pc.json"
 			cg_spawn_uarf_instance "uarf_mb" "$mb_q_start" "$dual_q_cnt" "$ua_mode" "$mb_ua" \
 				"0" "$lan_dev" "$ipid_enabled" "$tcpts_strip" "$tcpwin_norm" \
-				"$desync_reorder" "$desync_inject" "$desync_inject_ttl" "$desync_ports"
+				"$desync_reorder" "$desync_inject" "$desync_inject_ttl" "$desync_ports" \
+				"/tmp/campusguard/uarf_stats_mb.json"
 		else
 			local eff_ua="$pc_ua"
 			[ "$mode" = "single_mb" ] && eff_ua="$mb_ua"
 			cg_spawn_uarf_instance "uarf" "$pc_q_start" "$uarf_queues" "$ua_mode" "$eff_ua" \
 				"$ebpf_offload" "$lan_dev" "$ipid_enabled" "$tcpts_strip" "$tcpwin_norm" \
-				"$desync_reorder" "$desync_inject" "$desync_inject_ttl" "$desync_ports"
+				"$desync_reorder" "$desync_inject" "$desync_inject_ttl" "$desync_ports" \
+				"/tmp/campusguard/uarf_stats.json"
 		fi
 	fi
 

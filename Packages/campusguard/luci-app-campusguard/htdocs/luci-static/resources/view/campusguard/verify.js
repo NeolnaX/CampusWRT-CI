@@ -59,7 +59,10 @@ return view.extend({
 	_renderBody: function(st) {
 		st = st || {};
 		var allOk = (st.enabled == 1 && st.uarf_running == 1 && st.nft_campusguard == 1);
-		var capText = st.capture || '尚未执行抓包抽样 — 点击上方“WAN 侧 5 秒抓包验真”按钮，直接检验真实出站报文 TTL / IPID 是否完全归一。';
+		var hasCap = !!(st.capture && st.capture !== 'skipped');
+		var capText = hasCap
+			? st.capture
+			: '尚未执行抓包抽样 — 点击右上角“WAN 侧 5 秒抓包验真”按钮，直接采样 5 秒真实出站报文并核验 TTL / IPID。';
 
 		return E('div', {}, [
 			E('div', { 'class': 'cw-grid-2' }, [
@@ -103,7 +106,7 @@ return view.extend({
 			E('div', { 'class': 'cw-card' }, [
 				E('div', { 'class': 'cw-card-hd' }, [
 					E('h3', { 'class': 'cw-card-title' }, _('WAN 侧真实出站抓包验真结果')),
-					cgui.pill(st.capture ? 'ok' : 'muted', st.capture ? '已采样' : '待执行', false)
+					cgui.pill(hasCap ? 'ok' : 'muted', hasCap ? '已采样' : '待执行', false)
 				]),
 				E('pre', { 'class': 'cw-term' }, capText)
 			])

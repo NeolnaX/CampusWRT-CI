@@ -42,7 +42,8 @@ cg_apply_sysctls() {
 
 	sysctl -qw net.ipv4.tcp_wmem="4096 16384 4194304" 2>/dev/null || true
 	sysctl -qw net.ipv4.tcp_orphan_retries=5 2>/dev/null || true
-	sysctl -qw net.netfilter.nf_conntrack_udp_timeout_stream=180 2>/dev/null || true
+	sysctl -qw net.netfilter.nf_conntrack_udp_timeout=60 2>/dev/null || true
+	sysctl -qw net.netfilter.nf_conntrack_udp_timeout_stream=300 2>/dev/null || true
 	if [ "$flow_offload_mode" = "selective_hw" ] || [ "$flow_offload_mode" = "selective_sw" ]; then
 		sysctl -qw net.netfilter.nf_conntrack_acct=1 2>/dev/null || true
 	fi

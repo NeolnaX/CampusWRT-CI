@@ -87,7 +87,6 @@ address=/rqd.uu.qq.com/0.0.0.0
 address=/otheve.beacon.qq.com/0.0.0.0
 address=/astrategy.beacon.qq.com/0.0.0.0
 address=/h.trace.qq.com/0.0.0.0
-address=/tpstelemetry.tencent.com/0.0.0.0
 address=/mobilelog.upqzfile.com/0.0.0.0
 address=/dig.bdurl.net/0.0.0.0
 address=/hmma.baidu.com/0.0.0.0
@@ -188,25 +187,27 @@ EOF
 # 1. Game patch/resource CDNs, storefronts, anti-cheat & game servers -> bypass UARF NFQUEUE & fast-path flowtable (L3 TTL/IPID stays active)
 nftset=/down.qq.com/down-update.qq.com/downv6.qq.com/dldir1.qq.com/dnet.mb.qq.com/4#inet#campusguard#game_cdn_ips
 nftset=/dlied4.myapp.com/dlied5.myapp.com/dlied5sdk.myapp.com/sqdd.myapp.com/4#inet#campusguard#game_cdn_ips
-nftset=/gcloudsdk.com/gcloud.qq.com/smoba.qq.com/tcdnos.com/igame.qq.com/ingame.qq.com/tgpa.qq.com/4#inet#campusguard#game_cdn_ips
-nftset=/wegame.com.cn/anticheatexpert.com/pvp.ingame.qq.com/val.qq.com/4#inet#campusguard#game_cdn_ips
+nftset=/gcloudsdk.com/gcloud.qq.com/gcloudcs.com/gcloudsvcs.com/gcld.qq.com/smoba.qq.com/tcdnos.com/igame.qq.com/ingame.qq.com/tgpa.qq.com/4#inet#campusguard#game_cdn_ips
+nftset=/wegame.com/wegame.com.cn/tgp.qq.com/rail.qq.com/game.qq.com/qt.qq.com/ptlogin2.qq.com/4#inet#campusguard#game_cdn_ips
+nftset=/anticheatexpert.com/gamesafe.qq.com/ace.qq.com/tguard.qq.com/tp.qq.com/pvp.ingame.qq.com/val.qq.com/valorant.qq.com/val-api.qq.com/4#inet#campusguard#game_cdn_ips
 nftset=/biligame.net/biligame.com/manjuu.com/biliapi.net/4#inet#campusguard#game_cdn_ips
 nftset=/steamcontent.com/steamstatic.com/steamgames.com/steampowered.com/steamcommunity.com/valve.net/steamserver.net/4#inet#campusguard#game_cdn_ips
 nftset=/mihoyo.com/yuanshen.com/hoyoverse.com/starrails.com/zenlesszonezero.com/mhyurl.cn/4#inet#campusguard#game_cdn_ips
 nftset=/hypergryph.com/kurogames.com/nie.netease.com/gdl.netease.com/papegames.com/lilithgames.com/seasungames.com/4#inet#campusguard#game_cdn_ips
 nftset=/perfectworld.com/pwrd.com/taptap.cn/taptap.com/4399.com/4#inet#campusguard#game_cdn_ips
-nftset=/riotgames.com/riotcdn.net/pvp.net/rgpub.io/lolesports.com/4#inet#campusguard#game_cdn_ips
+nftset=/riotgames.com/riotgames.net/riotcdn.net/pvp.net/rgpub.io/lolesports.com/playvalorant.com/valorant.com/rdatas.com/vivox.com/4#inet#campusguard#game_cdn_ips
 nftset=/epicgames.com/epicgames.dev/unrealengine.com/easy.ac/4#inet#campusguard#game_cdn_ips
 nftset=/battle.net/blizzard.com/battlenet.com.cn/blzstatic.cn/4#inet#campusguard#game_cdn_ips
 nftset=/ea.com/origin.com/ubisoft.com/ubi.com/rockstargames.com/battleye.com/4#inet#campusguard#game_cdn_ips
 nftset=/playstation.net/playstation.com/sonyentertainmentnetwork.com/xboxlive.com/xbox.com/nintendo.net/nintendo.com/nintendowifi.net/4#inet#campusguard#game_cdn_ips
 # 2. High-risk telemetry / PCDN probe UDP endpoints -> DROP in forward_guard
-nftset=/udpolimenew.baidu.com/iceudpstat.qq.com/smw.ssad.qq.com/mi.gdt.qq.com/4#inet#campusguard#dpi_drop_udp_ips
+nftset=/udpolimenew.baidu.com/smw.ssad.qq.com/mi.gdt.qq.com/4#inet#campusguard#dpi_drop_udp_ips
 EOF
 			if [ "$mode" = "dual_split" ]; then
 				cat >> "$tmpf" <<'EOF'
-# 3. Dual-WAN OS domain pinning (prevents cross-OS fingerprint leakage between PC WAN1 & Mobile WAN2)
+# 3. Dual-WAN OS & PC game pinning (prevents cross-OS leakage & VAL 5 dual-IP kicks on PC games)
 nftset=/msftconnecttest.com/msftncsi.com/windowsupdate.com/update.microsoft.com/dl.delivery.mp.microsoft.com/officecdn.microsoft.com/4#inet#campusguard#pc_only_ips
+nftset=/val.qq.com/valorant.qq.com/val-api.qq.com/wegame.com/wegame.com.cn/anticheatexpert.com/gamesafe.qq.com/ace.qq.com/riotgames.com/riotgames.net/riotcdn.net/pvp.net/rgpub.io/playvalorant.com/valorant.com/vivox.com/4#inet#campusguard#pc_only_ips
 nftset=/icloud.com/apple.com/miui.com/hicloud.com/heytapmobi.com/heytapmobile.com/vivo.com.cn/samsungcloud.com/4#inet#campusguard#mobile_only_ips
 EOF
 			fi

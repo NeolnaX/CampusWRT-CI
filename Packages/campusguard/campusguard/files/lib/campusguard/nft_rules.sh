@@ -450,6 +450,10 @@ cg_apply_nft_rules() {
 				fi
 				echo "        ${ft_base} meta l4proto tcp ${ft_tcp_cond}${ft_bytes}ct mark & 0xf0000000 == 0x10000000 ip ttl > ${pc_ttl_thresh} counter flow add @cg_ft"
 				echo "        ${ft_base} meta l4proto tcp ${ft_tcp_cond}${ft_bytes}ct mark & 0xf0000000 == 0x20000000 ip ttl <= ${pc_ttl_thresh} counter flow add @cg_ft"
+				if [ "$per_packet_l3" = "0" ] && [ "$desync_reorder" = "0" ]; then
+					echo "        ${ft_base} tcp dport 443 ${ft_bytes}ct mark & 0xf0000000 == 0x10000000 ip ttl > ${pc_ttl_thresh} counter flow add @cg_ft"
+					echo "        ${ft_base} tcp dport 443 ${ft_bytes}ct mark & 0xf0000000 == 0x20000000 ip ttl <= ${pc_ttl_thresh} counter flow add @cg_ft"
+				fi
 				if [ "$per_packet_l3" = "0" ]; then
 					echo "        ${ft_base} meta l4proto udp ${ft_bytes}ct mark & 0xf0000000 == 0x10000000 ip ttl > ${pc_ttl_thresh} counter flow add @cg_ft"
 					echo "        ${ft_base} meta l4proto udp ${ft_bytes}ct mark & 0xf0000000 == 0x20000000 ip ttl <= ${pc_ttl_thresh} counter flow add @cg_ft"
@@ -467,6 +471,9 @@ cg_apply_nft_rules() {
 					echo "        ${ft_base} meta l4proto { tcp, udp } ip daddr @game_cdn_ips ${ft_ttl}counter flow add @cg_ft"
 				fi
 				echo "        ${ft_base} meta l4proto tcp ${ft_tcp_cond}${ft_bytes}${ft_ttl}counter flow add @cg_ft"
+				if [ "$per_packet_l3" = "0" ] && [ "$desync_reorder" = "0" ]; then
+					echo "        ${ft_base} tcp dport 443 ${ft_bytes}${ft_ttl}counter flow add @cg_ft"
+				fi
 				if [ "$per_packet_l3" = "0" ]; then
 					echo "        ${ft_base} meta l4proto udp ${ft_bytes}${ft_ttl}counter flow add @cg_ft"
 				fi
@@ -515,6 +522,13 @@ cg_apply_nft_rules() {
 			# Bypass userspace NFQUEUE/UA rewriting for known game patch CDNs & game servers (L3 eBPF IPID & postrouting_mangle TTL/DSCP remain active)
 			if [ "$dpi_split" = "1" ]; then
 				echo "        ip daddr @game_cdn_ips counter return"
+			fi
+			# When Aya eBPF TCX handles L3 IPID/TCP-Win and desync_reorder is off, bypass userspace NFQUEUE
+			# for non-SYN encrypted HTTPS (443) & Riot/Valorant/WeGame XMPP/auth TCP ports (2099, 5222-5223, 8393-8400).
+			# SYN packets still enter uarf-core for TCP Timestamp stripping, while encrypted game/TLS payloads
+			# never risk NFQUEUE jitter or fail-closed drops.
+			if [ "$per_packet_l3" = "0" ] && [ "$desync_reorder" = "0" ]; then
+				echo "        meta l4proto tcp tcp dport { 443, 2099, 5222, 5223, 8393-8400 } tcp flags & (syn | ack) != syn return"
 			fi
 			# In pure-UA mode (or when eBPF TCX handles L3 IPID), skip confirmed non-HTTP flows (ct mark lower bits == 43)
 			[ "$per_packet_l3" = "0" ] && echo "        meta l4proto tcp ct direction original ct mark & 0x0fffffff == 43 return"

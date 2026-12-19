@@ -37,6 +37,14 @@ cg_add_iface_to_wan_zone() {
 	done
 }
 
+cg_has_upper_devs() {
+	local d="$1" u
+	for u in "$d"/upper_*; do
+		[ -e "$u" ] && return 0
+	done
+	return 1
+}
+
 cg_detect_second_nic() {
 	local wan_dev="$1"
 	local lan_dev="$2"
@@ -53,6 +61,8 @@ cg_detect_second_nic() {
 		[ -e "$d/device" ] || continue
 		# Skip bridge slaves (e.g. LAN ports inside br-lan)
 		[ -e "$d/master" ] && continue
+		# Skip DSA switch CPU conduits (e.g. MT7986 eth0 -> upper_lan1/lan2/lan3) and parent devices with upper links
+		cg_has_upper_devs "$d" && continue
 		# Found an independent physical/virtual NIC!
 		printf '%s' "$name"
 		return 0
@@ -114,7 +124,7 @@ cg_setup_dual_wan_iface() {
 		else
 			local cur_mb_dev
 			cur_mb_dev="$(uci -q get "network.${wan_mb_iface}.device")"
-			if [ -n "$cur_mb_dev" ] && [ "$cur_mb_dev" != "cg_wan_mb" ] && [ -e "/sys/class/net/$cur_mb_dev" ]; then
+			if [ -n "$cur_mb_dev" ] && [ "$cur_mb_dev" != "cg_wan_mb" ] && [ -e "/sys/class/net/$cur_mb_dev" ] && [ ! -e "/sys/class/net/$cur_mb_dev/master" ] && ! cg_has_upper_devs "/sys/class/net/$cur_mb_dev"; then
 				target_dev="$cur_mb_dev"
 				resolved_topo="dual_nic"
 			elif target_dev="$(cg_detect_second_nic "$wan_dev" "$lan_dev")"; then

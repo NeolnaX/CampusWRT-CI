@@ -55,6 +55,9 @@ UPDATE_PACKAGE() {
 # 1. Core Anti-Detection Engine: UARF (NeolnaX/ua2f-rs: Rust NFQUEUE HTTP DFA + Aya eBPF TCX + DPI Desync)
 UPDATE_PACKAGE "uarf" "NeolnaX/ua2f-rs" "main"
 
+# 1b. Zero-Overhead Rust + Aya eBPF TCX QoS & Gaming Accelerator (NeolnaX/campus-qos)
+UPDATE_PACKAGE "campus-qos" "NeolnaX/campus-qos" "main"
+
 # 2. VIKINGYFY curated packages (homeproxy / sing-box / miniupnpd / luci-app-upnp)
 UPDATE_PACKAGE "viking" "VIKINGYFY/packages" "main" "" "axonhub gecoosac miniupnpd sing-box luci-app-homeproxy luci-app-upnp luci-app-wolultra"
 

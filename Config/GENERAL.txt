@@ -41,6 +41,9 @@ CONFIG_PACKAGE_luci-app-campusguard=y
 CONFIG_PACKAGE_uarf=y
 # luci-app-uarf is intentionally omitted because CampusGuard orchestrates uarf-core directly
 CONFIG_PACKAGE_luci-app-uarf=n
+# Zero-overhead Rust + Aya eBPF TCX QoS & Gaming Accelerator (coexists with uarf-ebpf via TCX_NEXT)
+CONFIG_PACKAGE_campus-qos=y
+CONFIG_PACKAGE_luci-app-campus-qos=y
 
 # === DNS / DoH / DHCP ===
 CONFIG_PACKAGE_dnsmasq=n

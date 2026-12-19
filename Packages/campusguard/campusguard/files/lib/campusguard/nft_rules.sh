@@ -102,10 +102,11 @@ cg_apply_nft_rules() {
 	lan_net="$(ip -4 route show dev "$lan_dev" proto kernel scope link 2>/dev/null | awk '{print $1; exit}')"
 
 	local lan_in_expr="\"$lan_dev\""
+	local non_wan_out="{ \"lo\", \"$lan_dev\", \"singtun*\", \"tun*\", \"utun*\", \"wg*\", \"Meta\" }"
 	if [ "$(uci -q get campusauth.pppoe_srv.enabled)" = "1" ]; then
 		lan_in_expr="{ \"$lan_dev\", \"ppp0\", \"ppp1\", \"ppp2\", \"ppp3\", \"ppp4\", \"ppp5\", \"ppp6\", \"ppp7\" }"
+		non_wan_out="{ \"lo\", \"$lan_dev\", \"ppp0\", \"ppp1\", \"ppp2\", \"ppp3\", \"ppp4\", \"ppp5\", \"ppp6\", \"ppp7\", \"singtun*\", \"tun*\", \"utun*\", \"wg*\", \"Meta\" }"
 	fi
-	local non_wan_out="{ \"lo\", \"$lan_dev\", \"ppp0\", \"ppp1\", \"ppp2\", \"ppp3\", \"ppp4\", \"ppp5\", \"ppp6\", \"ppp7\", \"singtun*\", \"tun*\", \"utun*\", \"wg*\", \"Meta\" }"
 
 	network_get_device wan_pc_dev "$wan_pc_iface"
 	[ -n "$wan_pc_dev" ] || wan_pc_dev="$(uci -q get "network.${wan_pc_iface}.device")"

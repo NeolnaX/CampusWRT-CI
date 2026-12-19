@@ -62,7 +62,7 @@ make defconfig -j"$JOBS"
 
 if [ "${DRY_RUN:-0}" = "1" ]; then
 	echo "=== DRY_RUN=1 complete; .config verified ==="
-	grep -E "CONFIG_PACKAGE_(campusguard|luci-app-campusguard|uarf|luci-app-uarf|luci-theme-maofan|luci-app-maofan|maofan-data|maofan-stun|luci-app-homeproxy|mentohust|dogcom|https-dns-proxy|kmod-sched-bpf|kmod-macvlan)=" .config || true
+	grep -E "CONFIG_PACKAGE_(campusguard|luci-app-campusguard|uarf|luci-app-uarf|campus-qos|luci-app-campus-qos|luci-theme-maofan|luci-app-maofan|maofan-data|maofan-stun|luci-app-homeproxy|mentohust|dogcom|https-dns-proxy|kmod-sched-bpf|kmod-macvlan)=" .config || true
 	exit 0
 fi
 

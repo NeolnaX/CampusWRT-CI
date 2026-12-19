@@ -45,8 +45,12 @@ if [ -z "$(uci -q get dhcp.@dnsmasq[0].confdir)" ]; then
 fi
 
 # 5. Pre-configure domestic DoH upstreams (AliDNS + DNSPod) for https-dns-proxy
-#    so campus networks without overseas connectivity do not stall on Cloudflare/Google defaults.
+#    and hand over dnsmasq/firewall control cleanly to CampusGuard on first boot.
 if [ -f /etc/config/https-dns-proxy ]; then
+	uci -q set https-dns-proxy.config.dnsmasq_config_update='-' || true
+	uci -q set https-dns-proxy.config.force_dns='0' || true
+	uci -q set https-dns-proxy.config.canary_domains_icloud='0' || true
+	uci -q set https-dns-proxy.config.canary_domains_mozilla='0' || true
 	if uci -q show https-dns-proxy | grep -qE 'dns\.google|cloudflare-dns\.com'; then
 		while uci -q delete https-dns-proxy.@https-dns-proxy[0]; do :; done
 		uci add https-dns-proxy https-dns-proxy >/dev/null
@@ -64,8 +68,8 @@ if [ -f /etc/config/https-dns-proxy ]; then
 		uci set https-dns-proxy.@https-dns-proxy[-1].listen_port='5054'
 		uci set https-dns-proxy.@https-dns-proxy[-1].user='nobody'
 		uci set https-dns-proxy.@https-dns-proxy[-1].group='nogroup'
-		uci commit https-dns-proxy
 	fi
+	uci commit https-dns-proxy
 fi
 
 # 6. Disable standalone uarf init script when CampusGuard orchestrates it

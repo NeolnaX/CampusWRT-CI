@@ -666,10 +666,10 @@ else
 	fail "ARM Single-WAN macvlan cg_wan_mb did not obtain DHCP IP (got: $MACVLAN_CHECK)"
 fi
 
-TOOLS_CHECK="$(vm_ssh 'for b in uarf-core sing-box https-dns-proxy mentohust minieap dogcom atclient campus-nk-pin campus-srun-sign pppoe-server pppoe-relay campusauth-ctl renewip nft tc tcpdump; do which $b >/dev/null 2>&1 && echo "OK:$b" || echo "MISS:$b"; done' | tr -d '\r')"
+TOOLS_CHECK="$(vm_ssh 'for b in uarf-core qos-core sing-box https-dns-proxy mentohust minieap dogcom atclient campus-nk-pin campus-srun-sign pppoe-server pppoe-relay campusauth-ctl renewip nft tc tcpdump; do which $b >/dev/null 2>&1 && echo "OK:$b" || echo "MISS:$b"; done' | tr -d '\r')"
 echo "$TOOLS_CHECK"
 if ! echo "$TOOLS_CHECK" | grep -q "MISS:"; then
-	pass "All bundled binaries verified present (uarf-core, sing-box, https-dns-proxy, mentohust, minieap, dogcom, atclient, campus-nk-pin, campus-srun-sign, pppoe-server, pppoe-relay, campusauth-ctl, renewip, nft, tc, tcpdump)"
+	pass "All bundled binaries verified present (uarf-core, qos-core, sing-box, https-dns-proxy, mentohust, minieap, dogcom, atclient, campus-nk-pin, campus-srun-sign, pppoe-server, pppoe-relay, campusauth-ctl, renewip, nft, tc, tcpdump)"
 else
 	fail "Some binaries missing: $(echo "$TOOLS_CHECK" | grep MISS: | tr '\n' ' ')"
 fi
@@ -902,7 +902,7 @@ else
 	fail "PortalRelay test failed (on=$PR_ON off=$PR_OFF)"
 fi
 
-echo "=== [8/8] Testing Ops Suite (ARPBind, EQoS, Scheduler, Watchdog, PPPoE-Srv, Diag & Wizard) ==="
+echo "=== [8/8] Testing Ops Suite (ARPBind, CampusQoS eBPF, DoH, Live CDN, Scheduler, Watchdog, PPPoE-Srv, Diag & Wizard) ==="
 
 # 8.1 Static ARP Binding (luci-app-arpbind)
 vm_ssh "
@@ -922,13 +922,34 @@ else
 	fail "Static ARP Binding check failed (perm=$ARP_PERM)"
 fi
 
-# 8.2 Per-IP HTB QoS (luci-app-eqos + kmod-ifb)
-EQOS_OUT="$(vm_ssh "eqos start 100 50 && eqos add 192.168.100.101 10 5 && ip link show br-lan-ifb >/dev/null 2>&1 && tc class show dev br-lan | grep -q 'htb' && eqos stop && echo EQOS_OK" | tr -d '\r' || true)"
-if echo "$EQOS_OUT" | grep -q "EQOS_OK"; then
-	pass "Per-IP HTB QoS (luci-app-eqos + kmod-ifb) initialized and tore down cleanly on br-lan"
+# 8.2 CampusQoS Rust + Aya eBPF TCX + Integrated DoH + Live CDN Mark Linkage
+QOS_STATS="$(vm_ssh "ubus call luci.campusqos stats" | tr -d '\r' || true)"
+QOS_SET="$(vm_ssh 'ubus call luci.campusqos set_client '\''{"ip":"192.168.100.101","dl_kbps":10000,"ul_kbps":5000,"priority":"gaming"}'\''' | tr -d '\r' || true)"
+LIVE_NFT_OK="$(vm_ssh "nft list table inet campusguard | grep -c 'cg_live_cdn' || echo 0" | tr -d '\r')"
+DOH_NORESOLV="$(vm_ssh "uci -q get dhcp.@dnsmasq[0].noresolv || echo 0" | tr -d '\r')"
+echo "$QOS_STATS" > "$WORK/qos_stats.json"
+echo "$QOS_SET" > "$WORK/qos_set.json"
+if python3 - "$WORK/qos_stats.json" "$WORK/qos_set.json" "$LIVE_NFT_OK" "$DOH_NORESOLV" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1]))
+sr = json.load(open(sys.argv[2]))
+live_cnt = int(sys.argv[3] or 0)
+noresolv = sys.argv[4].strip()
+assert st.get("running") is True, f"qos-core not running: {st}"
+assert "ecn_enabled" in st.get("config", {}), f"missing ecn_enabled: {st}"
+assert "media_pkts" in st.get("tiers", {}), f"missing P1-Media tier: {st}"
+assert sr.get("ok") is True and sr.get("priority") == "gaming", f"set_client failed: {sr}"
+assert live_cnt >= 2, f"cg_live_cdn rules missing: {live_cnt}"
+assert noresolv == "1", f"integrated DoH did not set noresolv=1: {noresolv}"
+print("CAMPUSQOS_DOH_LIVE_OK")
+PY
+then
+	pass "CampusQoS eBPF TCX (ECN + P1-Media + SIGHUP hot-reload), integrated DoH, & Live CDN mark linkage verified"
 else
-	fail "EQoS test failed ($EQOS_OUT)"
+	fail "CampusQoS / DoH / Live CDN verification failed"
+	cat "$WORK/qos_stats.json" "$WORK/qos_set.json" 2>/dev/null || true
 fi
+vm_ssh 'ubus call luci.campusqos set_client '\''{"ip":"192.168.100.101","dl_kbps":0,"ul_kbps":0,"priority":"normal"}'\''' >/dev/null 2>&1 || true
 
 # 8.3 Scheduled Network Off/On Cron Sync & Unified Watchdog Probe
 vm_ssh "

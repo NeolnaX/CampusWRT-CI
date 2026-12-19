@@ -207,7 +207,7 @@ cg_apply_nft_rules() {
 	_cg_dump_nft_set_elems() {
 		nft list set inet campusguard "$1" 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | sort -u | tr '\n' ',' | sed 's/,$//; s/,/, /g'
 	}
-	local cur_game_ips="" cur_pc_only_ips="" cur_mb_only_ips="" cur_drop_udp_ips=""
+	local cur_game_ips="" cur_live_ips="" cur_pc_only_ips="" cur_mb_only_ips="" cur_drop_udp_ips=""
 
 	# Collect existing LAN bridge ports & active WAN lower/netdevs for selective nftables flowtable
 	# (MTK PPE & Qualcomm qca_ppe require physical/DSA ports rather than br-lan for flags offload)
@@ -315,6 +315,12 @@ cg_apply_nft_rules() {
 		echo "        timeout 24h"
 		[ "$with_dyn" = "1" ] && [ -n "$cur_game_ips" ] && echo "        elements = { $cur_game_ips }"
 		echo "    }"
+		echo "    set live_cdn_ips {"
+		echo "        type ipv4_addr"
+		echo "        flags timeout"
+		echo "        timeout 24h"
+		[ "$with_dyn" = "1" ] && [ -n "$cur_live_ips" ] && echo "        elements = { $cur_live_ips }"
+		echo "    }"
 		echo "    set pc_only_ips {"
 		echo "        type ipv4_addr"
 		echo "        flags timeout"
@@ -337,9 +343,10 @@ cg_apply_nft_rules() {
 		# 1. Early PREROUTING ban + classification (BEFORE routing & dstnat)
 		echo "    chain prerouting_classify {"
 		echo "        type filter hook prerouting priority mangle - 10; policy accept;"
-		# Block banned LAN clients from WAN egress (keeps router LAN & DHCP reachable)
+		# Block banned LAN clients from WAN egress (IPv4 & IPv6; keeps router LAN & DHCP/NDP reachable)
 		echo "        iifname ${lan_in_expr} ip daddr != { ${lan_ip:-192.168.10.1}, 255.255.255.255 } ip saddr @banned_ips drop"
 		echo "        iifname ${lan_in_expr} meta iiftype ether ip daddr != { ${lan_ip:-192.168.10.1}, 255.255.255.255 } ether saddr @banned_macs drop"
+		echo "        iifname ${lan_in_expr} meta iiftype ether ip6 daddr != { fe80::/10, ff02::/16 } ether saddr @banned_macs drop"
 		if [ "$mode" = "dual_split" ]; then
 			echo "        iifname != ${lan_in_expr} return"
 			echo "        ip daddr { 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return"
@@ -414,6 +421,9 @@ cg_apply_nft_rules() {
 		if [ "$dpi_split" = "1" ]; then
 			# Drop high-risk telemetry/PCDN UDP endpoints (mirrors dpimark.ko 0x200 -> DROP)
 			echo "        iifname ${lan_in_expr} meta l4proto udp ip daddr @dpi_drop_udp_ips counter drop comment \"cg_dpi_udp\""
+			# Mark live-streaming CDN flows with bit 24 (0x01000000) for CampusQoS P1-Media anti-stutter protection
+			echo "        oifname ${lan_in_expr} ip saddr @live_cdn_ips counter meta mark set meta mark | 0x01000000 comment \"cg_live_cdn\""
+			echo "        iifname ${lan_in_expr} ip daddr @live_cdn_ips counter meta mark set meta mark | 0x01000000 comment \"cg_live_cdn\""
 		fi
 		if [ "$dns_block_tcp53" = "1" ]; then
 			echo "        iifname ${lan_in_expr} tcp dport 53 counter reject with tcp reset comment \"cg_dns_tcp\""
@@ -451,7 +461,7 @@ cg_apply_nft_rules() {
 			if [ "$uarf_active" = "1" ] && { [ "$ua_enabled" = "1" ] || [ "$desync_reorder" = "1" ] || [ "$desync_inject" = "1" ]; }; then
 				ft_tcp_cond="ct mark & 0x0fffffff == 43 "
 			fi
-			local ft_base="iifname \"$lan_dev\" oifname != ${non_wan_out} ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 255.255.255.255 } ${ft_rl}ct state established"
+			local ft_base="iifname \"$lan_dev\" oifname != ${non_wan_out} ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 255.255.255.255 } ${ft_rl}ct state established"
 			if [ "$mode" = "dual_split" ] && [ "$ttl_enabled" = "1" ]; then
 				# Dual-WAN: only offload flows whose native TTL matches their assigned WAN OS
 				if [ "$dpi_split" = "1" ]; then
@@ -508,26 +518,26 @@ cg_apply_nft_rules() {
 		if [ "$uarf_active" = "1" ] && [ "$need_nfq" = "1" ]; then
 			echo "    chain postrouting_uarf {"
 			echo "        type filter hook postrouting priority mangle - 5; policy accept;"
-			# Bypass fake desync-inject/reorder packets & PortalRelay client bypass marks (preserve upper 4 routing bits)
-			echo "        meta mark & 0x000fffff == 0x200cf meta mark set meta mark & 0xf0000000 counter return comment \"cg_desync_bypass\""
-			# Sync eBPF TC fast-path marks while preserving upper 4 dual-WAN routing bits
-			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002c ct mark set ct mark & 0xf0000000 | 44 meta mark set meta mark & 0xf0000000 counter return comment \"cg_ebpf_ua\""
-			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002d ct mark set ct mark & 0xf0000000 | 44 meta mark set meta mark & 0xf0000000 counter return comment \"cg_ebpf_ua\""
-			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002e meta mark set meta mark & 0xf0000000 counter return comment \"cg_ebpf_fast\""
+			# Bypass fake desync-inject/reorder packets & PortalRelay client bypass marks (preserve upper 12 bits: dual-WAN 0xf0000000 + QoS media 0x01000000)
+			echo "        meta mark & 0x000fffff == 0x200cf meta mark set meta mark & 0xfff00000 counter return comment \"cg_desync_bypass\""
+			# Sync eBPF TC fast-path marks while preserving upper 12 bits (dual-WAN + QoS media)
+			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002c ct mark set ct mark & 0xf0000000 | 44 meta mark set meta mark & 0xfff00000 counter return comment \"cg_ebpf_ua\""
+			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002d ct mark set ct mark & 0xf0000000 | 44 meta mark set meta mark & 0xfff00000 counter return comment \"cg_ebpf_ua\""
+			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002e meta mark set meta mark & 0xfff00000 counter return comment \"cg_ebpf_fast\""
 			if [ "$desync_inject" = "1" ]; then
 				echo "        ct direction reply iifname ${non_wan_out} return"
-				echo "        ct direction reply ip saddr { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } return"
+				echo "        ct direction reply ip saddr { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15 } return"
 				echo "        ct direction reply ip6 saddr { ::1/128, fc00::/7, fe80::/10, ff00::/8 } return"
 				if [ "$mode" = "dual_split" ] && [ -n "$wan_mb_dev" ]; then
 					echo "        oifname ${lan_in_expr} iifname \"$wan_mb_dev\" fib saddr type != local fib daddr type != local meta l4proto tcp ct direction reply tcp flags & (syn | ack) == (syn | ack) tcp sport != 22 counter queue num ${mb_q_spec}${q_bypass}"
 				fi
 				echo "        oifname ${lan_in_expr} fib saddr type != local fib daddr type != local meta l4proto tcp ct direction reply tcp flags & (syn | ack) == (syn | ack) tcp sport != 22 counter queue num ${pc_q_spec}${q_bypass}"
 			fi
-			# Only inspect LAN-forwarded WAN traffic (exempt router-originated portal/esurfing/weblogin clients & local/TUN/WG/private/multicast)
+			# Only inspect LAN-forwarded WAN traffic (exempt router-originated portal/esurfing/weblogin clients & local/TUN/WG/FakeIP/private/multicast)
 			echo "        iifname != ${lan_in_expr} return"
 			echo "        oifname ${non_wan_out} return"
 			echo "        tcp dport 22 return"
-			echo "        ip daddr { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 255.255.255.255 } return"
+			echo "        ip daddr { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 255.255.255.255 } return"
 			echo "        ip6 daddr { ::1/128, fc00::/7, fe80::/10, ff00::/8 } return"
 			# Bypass userspace NFQUEUE/UA rewriting for known game patch CDNs & game servers (L3 eBPF IPID & postrouting_mangle TTL/DSCP remain active)
 			if [ "$dpi_split" = "1" ]; then
@@ -621,6 +631,7 @@ cg_apply_nft_rules() {
 
 	if [ "$dpi_split" = "1" ] && nft list table inet campusguard >/dev/null 2>&1; then
 		cur_game_ips="$(_cg_dump_nft_set_elems game_cdn_ips)"
+		cur_live_ips="$(_cg_dump_nft_set_elems live_cdn_ips)"
 		cur_pc_only_ips="$(_cg_dump_nft_set_elems pc_only_ips)"
 		cur_mb_only_ips="$(_cg_dump_nft_set_elems mobile_only_ips)"
 		cur_drop_udp_ips="$(_cg_dump_nft_set_elems dpi_drop_udp_ips)"

@@ -155,15 +155,17 @@ run_diag_json() {
 		step5_msg="网关不可达(${wan_gw:-none}), 外网探测=${http_code}"
 	fi
 
-	local dhcp_pc=0 dhcp_mb=0 arp_cnt=0 eqos_en=0
+	local dhcp_pc=0 dhcp_mb=0 arp_cnt=0 qos_run=0 qos_en=0 pkt_steer=0
 	if [ -f /tmp/campusguard/dhcp_clients.tsv ]; then
 		dhcp_pc="$(awk -F '\t' '$5=="pc"{c++} END{print c+0}' /tmp/campusguard/dhcp_clients.tsv)"
 		dhcp_mb="$(awk -F '\t' '$5=="mobile"{c++} END{print c+0}' /tmp/campusguard/dhcp_clients.tsv)"
 	fi
 	arp_cnt="$(ip neigh show nud permanent 2>/dev/null | wc -l | awk '{print $1}')"
-	eqos_en="$(uci -q get eqos.config.enabled || echo 0)"
+	qos_en="$(uci -q get campusqos.main.enabled || echo 0)"
+	pidof qos-core >/dev/null 2>&1 && qos_run=1
+	pkt_steer="$(uci -q get network.@globals[0].packet_steering || echo 0)"
 	local step6_st="pass"
-	local step6_msg="DHCP智能分类: PC=${dhcp_pc}, Mobile=${dhcp_mb} | 静态ARP=${arp_cnt} | EQoS限速=${eqos_en}"
+	local step6_msg="DHCP分类: PC=${dhcp_pc}, Mobile=${dhcp_mb} | 静态ARP=${arp_cnt} | CampusQoS eBPF=$([ "$qos_run" = "1" ] && echo "运行中" || echo "未运行")(en=${qos_en}) | 多核分流=${pkt_steer}"
 
 	local wifi_cnt=0 tm_ok=0 step7_st="pass" step7_msg=""
 	wifi_cnt="$(uci show wireless 2>/dev/null | grep -c '=wifi-device$' || true)"

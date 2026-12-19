@@ -78,7 +78,18 @@ if [ -x /etc/init.d/uarf ]; then
 	uci -q set uarf.main.enabled='0' && uci -q commit uarf || true
 fi
 
-# 7. Enable CampusGuard service on boot
+# 7. Enable multi-core Packet Steering + RFS on >=2-core routers (eliminates CPU0 IRQ/softirq bottleneck)
+cpu_cnt="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)"
+if [ "${cpu_cnt:-1}" -ge 2 ]; then
+	cur_ps="$(uci -q get network.@globals[0].packet_steering || true)"
+	if [ -z "$cur_ps" ] || [ "$cur_ps" = "0" ]; then
+		uci -q set network.@globals[0].packet_steering='2' || true
+		uci -q set network.@globals[0].steering_flows='128' || true
+		uci -q commit network || true
+	fi
+fi
+
+# 8. Enable CampusGuard service on boot
 if [ -x /etc/init.d/campusguard ]; then
 	/etc/init.d/campusguard enable 2>/dev/null || true
 fi

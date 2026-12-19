@@ -11,7 +11,8 @@
     "write": {
       "uci": [ "campusguard", "campusauth" ],
       "ubus": {
-        "luci.campusguard": [ "reload", "repair", "apply_wizard" ]
+        "luci.campusguard": [ "reload", "repair", "apply_wizard" ],
+        "luci.campusqos": [ "set_client" ]
       }
     }
   }

@@ -78,10 +78,11 @@ CONFIG_PACKAGE_atclient=y
 CONFIG_PACKAGE_openssl-util=y
 
 # === Traffic Control, Monitoring & Ops ===
-CONFIG_PACKAGE_kmod-ifb=y
+# Legacy IFB/HTB/CAKE QoS (luci-app-eqos, luci-app-sqm, kmod-ifb) are intentionally omitted
+# because CampusQoS (Rust + Aya eBPF TCX) supersedes them with zero-IFB shaping & P0/P1-Media lanes.
+CONFIG_PACKAGE_luci-app-eqos=n
+CONFIG_PACKAGE_luci-app-sqm=n
 CONFIG_PACKAGE_luci-app-arpbind=y
-CONFIG_PACKAGE_luci-app-eqos=y
-CONFIG_PACKAGE_luci-app-sqm=y
 CONFIG_PACKAGE_luci-app-nlbwmon=y
 CONFIG_PACKAGE_luci-app-upnp=y
 CONFIG_PACKAGE_luci-app-autoreboot=y

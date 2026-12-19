@@ -141,6 +141,8 @@ return view.extend({
 			nfq_pkts: Number(nfq.packets_seen) || 0,
 			game_cdn_pkts: c('cg_game_cdn'),
 			game_cdn_bytes: cb('cg_game_cdn'),
+			live_cdn_pkts: c('cg_live_cdn'),
+			live_cdn_bytes: cb('cg_live_cdn'),
 			enc_bypass_pkts: c('cg_enc_bypass'),
 			enc_bypass_bytes: cb('cg_enc_bypass'),
 			non_http_pkts: c('cg_non_http'),
@@ -509,8 +511,8 @@ return view.extend({
 
 		// nftables Kernel Detail Matrix
 		var sets = (d.nft && d.nft.sets) || {};
-		els.nft_game_1.textContent = fmtNum(vGame);
-		els.nft_game_2.textContent = fmtBytes(this._rel(flat, 'game_cdn_bytes')) + ' · ' + (sets.game_cdn_ips || 0) + ' IPs';
+		els.nft_game_1.textContent = fmtNum(vGame) + ' / ' + fmtNum(this._rel(flat, 'live_cdn_pkts'));
+		els.nft_game_2.textContent = '游戏 ' + (sets.game_cdn_ips || 0) + ' IP · 直播护航 ' + (sets.live_cdn_ips || 0) + ' IP (' + fmtBytes(this._rel(flat, 'live_cdn_bytes')) + ')';
 		els.nft_enc_1.textContent = fmtNum(vEnc);
 		els.nft_enc_2.textContent = fmtBytes(this._rel(flat, 'enc_bypass_bytes'));
 		els.nft_httpdns_1.textContent = fmtNum(this._rel(flat, 'httpdns_pkts'));
@@ -751,7 +753,7 @@ return view.extend({
 					E('table', { 'class': 'cg-tbl' }, [
 						E('thead', {}, E('tr', {}, [E('th', {}, '规则 / 集合'), E('th', { 'style': 'text-align:right;' }, '包数 / 规模'), E('th', { 'style': 'text-align:right;' }, '流量 / 附加')])),
 						E('tbody', {}, [
-							this._makeRow('nft', 'game', '游戏/CDN 白名单放行'),
+							this._makeRow('nft', 'game', '游戏免排队 / 直播护航'),
 							this._makeRow('nft', 'enc', '443/无畏契约免排队'),
 							this._makeRow('nft', 'httpdns', 'HttpDNS / 公网 DoH 拦截'),
 							this._makeRow('nft', 'quic', 'QUIC / WebRTC STUN 拦截'),

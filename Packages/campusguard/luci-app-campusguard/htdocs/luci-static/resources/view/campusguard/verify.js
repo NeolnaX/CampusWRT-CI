@@ -73,7 +73,8 @@ return view.extend({
 						[_('UARF 核心引擎'), cgui.pill(st.uarf_running == 1 ? 'ok' : 'err', st.uarf_running == 1 ? ('运行中 · NFQ=' + (st.nfq_bound || 0)) : '未运行')],
 						[_('eBPF JIT / TCX 钩子'), cgui.pill(st.ebpf_tc_active == 1 ? 'ok' : 'warn', (st.ebpf_jit == 1 ? 'JIT开' : 'JIT关') + ' · ' + (st.ebpf_tc_active == 1 ? 'TCX 已挂载' : '未挂载'))],
 						[_('nftables 规则表'), cgui.pill(st.nft_campusguard == 1 ? 'ok' : 'err', 'table=' + (st.nft_campusguard ? 'OK' : 'NO') + ' · uarf=' + (st.nft_uarf ? 'OK' : 'NO'))],
-						[_('Flow Offloading / PPE'), this._buildFlowBadge(st)]
+						[_('Flow Offloading / PPE'), this._buildFlowBadge(st)],
+						[_('多核网络分流 (RPS/RFS)'), cgui.pill(st.packet_steering >= 1 ? 'ok' : 'muted', st.packet_steering == 2 ? '全核均衡 (mode=2)' : (st.packet_steering == 1 ? '已开启 (mode=1)' : '未开启'))]
 					]),
 				kvCard(_('2. 协议栈与 DHCP 指纹'),
 					cgui.pill('info', st.dhcp_vendorid || '默认指纹', false), [
@@ -92,7 +93,7 @@ return view.extend({
 						[_('埋点 / PCDN / STUN'), '埋点=%s · PCDN=%s · STUN=%s'.format(st.dns_blocklist ? 'ON' : 'OFF', st.block_pcdn ? 'ON' : 'OFF', st.block_stun ? 'ON' : 'OFF')],
 						[_('AAAA / NTP / 低TTL Ping'), 'AAAA=%s · NTP=%s · Ping=%s'.format(st.dns_filter_aaaa ? 'ON' : 'OFF', st.ntp_server ? 'ON' : 'OFF', st.icmp_drop_low_ttl ? 'ON' : 'OFF')],
 						[_('IPv6 防护策略'), st.ipv6_guard ? '严格阻断 LAN IPv6' : (st.ipv6_nat66 ? '教育网 IPv6 NAT66 单终端伪装' : '放行 IPv6 + HopLimit 归一')],
-						[_('游戏/CDN 白名单规模'), (st.dpi_game_ips || 0) + ' 个动态 IP'],
+						[_('游戏 / 直播 CDN 白名单'), '游戏 ' + (st.dpi_game_ips || 0) + ' IP · 直播护航 ' + (st.dpi_live_ips || 0) + ' IP'],
 						[_('PC / 手机 / 高危 UDP'), 'PC=' + (st.dpi_pc_ips || 0) + ' · MB=' + (st.dpi_mb_ips || 0) + ' · DROP=' + (st.dpi_drop_ips || 0)]
 					]),
 				kvCard(_('4. WAN 出口与双线路由表'),

@@ -98,9 +98,11 @@ _cg_nft_set_count() {
 	nft list set inet campusguard "$1" 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | wc -l | awk '{print $1+0}'
 }
 DPI_GAME_IPS="$(_cg_nft_set_count game_cdn_ips)"
+DPI_LIVE_IPS="$(_cg_nft_set_count live_cdn_ips)"
 DPI_PC_IPS="$(_cg_nft_set_count pc_only_ips)"
 DPI_MB_IPS="$(_cg_nft_set_count mobile_only_ips)"
 DPI_DROP_IPS="$(_cg_nft_set_count dpi_drop_udp_ips)"
+PKT_STEER="$(uci -q get network.@globals[0].packet_steering || echo 0)"
 
 T1000_DEF="$(ip -4 route show table 1000 2>/dev/null | grep -c '^default' || true)"
 T1001_DEF="$(ip -4 route show table 1001 2>/dev/null | grep -c '^default' || true)"
@@ -180,9 +182,11 @@ if [ "$JSON_OUT" -eq 1 ]; then
   "block_pcdn": ${BLOCK_PCDN:-1},
   "dpi_split": ${DPI_SPLIT:-1},
   "dpi_game_ips": ${DPI_GAME_IPS:-0},
+  "dpi_live_ips": ${DPI_LIVE_IPS:-0},
   "dpi_pc_ips": ${DPI_PC_IPS:-0},
   "dpi_mb_ips": ${DPI_MB_IPS:-0},
   "dpi_drop_ips": ${DPI_DROP_IPS:-0},
+  "packet_steering": ${PKT_STEER:-0},
   "table_1000_default": ${T1000_DEF:-0},
   "table_1001_default": ${T1001_DEF:-0},
   "capture": "$(json_esc "$CAP_SUMMARY")"
@@ -196,8 +200,8 @@ echo "System      : $ARCH | Kernel $KVER | CC=$CC_ALGO"
 echo "Status      : enabled=$ENABLED | mode=$MODE"
 echo "eBPF / UARF : bpf_jit=$BPF_JIT | tcx_ebpf=$EBPF_TC_ACTIVE | uarf_running=$UARF_RUNNING (pid=${UARF_PID:-none}) | nfq_queues=$NFQ_BOUND"
 echo "nftables    : table campusguard=$NFT_CG | uarf_dispatch=$NFT_UARF | cg_flowtable=$CG_FLOWTABLE (0=off,1=sw,2=hw)"
-echo "DPI Split   : enabled=$DPI_SPLIT | game_cdn=$DPI_GAME_IPS | pc_pin=$DPI_PC_IPS | mb_pin=$DPI_MB_IPS | drop_udp=$DPI_DROP_IPS"
-echo "Hardening   : forward=$FW_FWD | syn_flood=$FW_SYN | cg_offload_mode=$FLOW_MODE | fw4_offload=${FLOW_SW}/${FLOW_HW} | icmp_drop_low_ttl=$ICMP_LOW_TTL"
+echo "DPI Split   : enabled=$DPI_SPLIT | game_cdn=$DPI_GAME_IPS | live_cdn=$DPI_LIVE_IPS | pc_pin=$DPI_PC_IPS | mb_pin=$DPI_MB_IPS | drop_udp=$DPI_DROP_IPS"
+echo "Hardening   : forward=$FW_FWD | syn_flood=$FW_SYN | cg_offload_mode=$FLOW_MODE | fw4_offload=${FLOW_SW}/${FLOW_HW} | packet_steering=$PKT_STEER | icmp_drop_low_ttl=$ICMP_LOW_TTL"
 echo "TCP Stack   : tcp_timestamps=$TCP_TS | tcp_ecn=$TCP_ECN | syn_retries=$SYN_RET | port_range=$PORT_RANGE"
 echo "WAN PC      : iface=$WAN_PC_IFACE dev=${WAN_PC_DEV:-none} ip=${WAN_PC_IP:-none} table1000_default=$T1000_DEF"
 echo "WAN Mobile  : iface=$WAN_MB_IFACE dev=${WAN_MB_DEV:-none} ip=${WAN_MB_IP:-none} table1001_default=$T1001_DEF"

@@ -275,15 +275,24 @@ EOF
 
 		if [ "$block_pcdn" = "1" ]; then
 			cat >> "$tmpf" <<'EOF'
-# CampusGuard background PCDN / P2P upload tracker guard (prevents abnormal high-concurrency UDP bans)
+# CampusGuard background PCDN / P2P upload tracker guard (prevents abnormal high-concurrency UDP bans & keeps live streams on clean edge CDNs)
 address=/szbdyd.com/
 address=/xycdn.com/
 address=/onethingpcs.com/
 address=/mcdn.bilivideo.cn/
+address=/mcdn.bilivideo.com/
 address=/pcdn.bilivideo.cn/
+address=/pcdn.bilivideo.com/
 address=/p2p.bilivideo.com/
+address=/p2p.douyucdn.cn/
+address=/pcdn.douyucdn.cn/
+address=/p2p.douyu.com/
 address=/p2p.qq.com/
 address=/p2p.huya.com/
+address=/pcdn.huya.com/
+address=/vcloud-p2p.com/
+address=/p2p.kuaishou.com/
+address=/pcdn.yximgs.com/
 address=/pcdn.xmcdn.com/
 address=/stun.hitv.com/
 address=/p2p.baidubce.com/
@@ -311,6 +320,10 @@ nftset=/ea.com/origin.com/ubisoft.com/ubi.com/rockstargames.com/battleye.com/4#i
 nftset=/playstation.net/playstation.com/sonyentertainmentnetwork.com/xboxlive.com/xbox.com/nintendo.net/nintendo.com/nintendowifi.net/4#inet#campusguard#game_cdn_ips
 # 2. High-risk telemetry / PCDN probe UDP endpoints -> DROP in forward_guard
 nftset=/udpolimenew.baidu.com/smw.ssad.qq.com/mi.gdt.qq.com/4#inet#campusguard#dpi_drop_udp_ips
+# 2b. Live-streaming & video CDN acceleration -> marked 0x01000000 for CampusQoS P1-Media anti-stutter lane (keeps UARF UA safety intact)
+nftset=/live-play.acgvideo.com/bilivideo.com/bilivideo.cn/bilivideo.net/hdslb.com/acgvideo.com/4#inet#campusguard#live_cdn_ips
+nftset=/douyucdn.cn/douyucdn2.cn/douyucdn3.cn/huya.com/msstatic.com/hycdn.cn/4#inet#campusguard#live_cdn_ips
+nftset=/douyinliving.com/bytefcdn.com/ibytedtos.com/zjcdn.com/kwimgs.com/yximgs.com/ttvnw.net/googlevideo.com/4#inet#campusguard#live_cdn_ips
 EOF
 			if [ "$mode" = "dual_split" ]; then
 				cat >> "$tmpf" <<'EOF'
@@ -361,7 +374,8 @@ EOF
 				valid_dns="$valid_dns $d_ip"
 			done
 			if [ -n "$valid_dns" ]; then
-				echo "# CampusGuard WAN DHCP DNS passthrough (keeps school portal & intranet resolvable under DoH)" >> "$tmpf"
+				echo "# CampusGuard WAN DHCP DNS passthrough & private-IP rebind exemption (keeps school portal & intranet resolvable under DoH)" >> "$tmpf"
+				echo "rebind-domain-ok=/edu.cn/drcom.cn/srun.com/ruijie.com.cn/eportal.cn/msftncsi.com/msftconnecttest.com/xunyou.mobi/" >> "$tmpf"
 				for d_ip in $valid_dns; do
 					for c_dom in edu.cn drcom.cn srun.com ruijie.com.cn eportal.cn; do
 						echo "server=/${c_dom}/${d_ip}" >> "$tmpf"
@@ -376,6 +390,7 @@ EOF
 						s_dom="$(printf '%s' "$s_dom" | sed 's/^\*\.//; s/\.$//')"
 						case "$s_dom" in ""|lan|local|localdomain|arpa|home.arpa) continue ;; esac
 						printf '%s' "$s_dom" | grep -qE '^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$' || continue
+						echo "rebind-domain-ok=/${s_dom}/" >> "$tmpf"
 						for d_ip in $valid_dns; do
 							echo "server=/${s_dom}/${d_ip}" >> "$tmpf"
 						done
@@ -386,6 +401,7 @@ EOF
 					dom="$(printf '%s' "$dom" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
 					[ -n "$dom" ] || return 0
 					printf '%s' "$dom" | grep -qE '^[A-Za-z0-9.-]+$' || return 0
+					echo "rebind-domain-ok=/${dom}/" >> "$tmpf"
 					for ip_item in $valid_dns; do
 						echo "server=/${dom}/${ip_item}" >> "$tmpf"
 					done
@@ -393,6 +409,9 @@ EOF
 				config_load campusguard
 				config_list_foreach main custom_campus_domains _cg_emit_uci_campus_dom
 			fi
+		else
+			# Even under campus_dhcp mode, allow RFC 1918 replies for campus portals & NCSI probes
+			echo "rebind-domain-ok=/edu.cn/drcom.cn/srun.com/ruijie.com.cn/eportal.cn/msftncsi.com/msftconnecttest.com/xunyou.mobi/" >> "$tmpf"
 		fi
 
 		if [ ! -f "$CG_DNS_CONF" ] || ! cmp -s "$tmpf" "$CG_DNS_CONF"; then

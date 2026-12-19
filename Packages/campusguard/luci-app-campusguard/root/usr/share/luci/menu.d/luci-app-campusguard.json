@@ -35,7 +35,7 @@
     }
   },
   "admin/services/campusguard/verify": {
-    "title": "实时状态与验真",
+    "title": "状态核验与抓包",
     "order": 20,
     "action": {
       "type": "view",
@@ -43,7 +43,7 @@
     }
   },
   "admin/services/campusguard/diag": {
-    "title": "一键诊断与向导",
+    "title": "向导与一键诊断",
     "order": 25,
     "action": {
       "type": "view",

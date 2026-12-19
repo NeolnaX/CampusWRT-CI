@@ -669,10 +669,18 @@ return view.extend({
 		this._els.dual_mb_sub = dualMbSub;
 
 		var root = E('div', { 'class': 'cg-wrap' }, [
-			E('h2', {}, 'CampusGuard 实时数据看板'),
-			E('div', { 'class': 'cg-topbar' }, [
-				E('div', { 'class': 'cg-badges' }, [statusPill, modePill, sysPill, rttPill]),
-				E('div', { 'class': 'cg-ctrls' }, [intSel, pauseBtn, resetBtn])
+			E('div', { 'class': 'cg-topbar', 'style': 'padding:16px 18px;border-radius:12px;' }, [
+				E('div', {}, [
+					E('div', { 'style': 'font-size:18px;font-weight:700;margin-bottom:4px;' }, 'CampusGuard 实时数据看板'),
+					E('div', { 'style': 'font-size:12.5px;opacity:.75;' }, '基于 eBPF TCX 每核无锁计数器、nftables 规则命中统计与 tmpfs 零闪存遥测的实时可视化监控。')
+				]),
+				E('div', { 'class': 'cg-ctrls' }, [
+					E('a', { 'class': 'cbi-button cbi-button-neutral', 'href': L.url('admin', 'services', 'campusguard', 'overview'), 'style': 'display:inline-flex;align-items:center;text-decoration:none;' }, '← 策略配置'),
+					intSel, pauseBtn, resetBtn
+				])
+			]),
+			E('div', { 'class': 'cg-topbar', 'style': 'padding:10px 14px;' }, [
+				E('div', { 'class': 'cg-badges' }, [statusPill, modePill, sysPill, rttPill])
 			]),
 			E('div', { 'class': 'cg-kpi-grid' }, [
 				this._makeKpiCard('ua', 'User-Agent 已改写', '#10b981'),

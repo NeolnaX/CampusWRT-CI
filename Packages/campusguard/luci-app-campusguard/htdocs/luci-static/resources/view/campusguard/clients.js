@@ -4,6 +4,7 @@
 'require rpc';
 'require uci';
 'require ui';
+'require campusguard.ui as cgui';
 
 var callClients = rpc.declare({
 	object: 'luci.campusguard',
@@ -11,19 +12,10 @@ var callClients = rpc.declare({
 	expect: { clients: [] }
 });
 
-var callReload = rpc.declare({
-	object: 'luci.campusguard',
-	method: 'reload',
-	expect: {}
-});
-
-function clsBadge(cls) {
-	var color = '#607d8b', text = '自动/未知';
-	if (cls === 'pc') { color = '#1565c0'; text = 'PC (WAN1)'; }
-	else if (cls === 'mobile') { color = '#2e7d32'; text = 'Mobile (WAN2)'; }
-	return E('span', {
-		'style': 'display:inline-block;padding:2px 8px;border-radius:4px;font-size:12px;color:#fff;background:' + color
-	}, text);
+function clsPill(cls) {
+	if (cls === 'pc') return cgui.pill('info', 'PC · WAN1');
+	if (cls === 'mobile') return cgui.pill('purple', 'Mobile · WAN2');
+	return cgui.pill('muted', '自动 / 未知');
 }
 
 return view.extend({
@@ -35,15 +27,15 @@ return view.extend({
 	},
 
 	render: function(data) {
+		cgui.injectCss();
 		var clients = data[0] || [];
 		var m, s, o;
 
 		var quickAssign = function(c, routeVal, banVal) {
 			var found = null;
 			uci.sections('campusguard', 'client', function(sec) {
-				if ((c.ip && sec.ip === c.ip) || (c.mac && sec.mac && sec.mac.toLowerCase() === c.mac.toLowerCase())) {
+				if ((c.ip && sec.ip === c.ip) || (c.mac && sec.mac && sec.mac.toLowerCase() === c.mac.toLowerCase()))
 					found = sec['.name'];
-				}
 			});
 			var sid = found || uci.add('campusguard', 'client');
 			uci.set('campusguard', sid, 'enabled', '1');
@@ -60,46 +52,97 @@ return view.extend({
 			});
 		};
 
-		m = new form.Map('campusguard', _('终端分类与精细管控'),
-			_('展示 dnsmasq Option 60 / 主机名自动识别的局域网终端（自动区分 Windows / macOS / Linux PC 与 Android / iOS 手机），并支持按设备强制指定出口、一键禁网拉黑及独立 KB/s 限速（更细颗粒度 HTB 限速也可使用“服务 -> EQoS”，静态 ARP 绑定见“网络 -> IP/MAC 绑定”）。'));
+		var listHost = E('div', {});
+		var renderList = function(list) {
+			var pcCnt = 0, mbCnt = 0, ruleCnt = 0, banCnt = 0;
+			list.forEach(function(c) {
+				if (c.detected === 'pc') pcCnt++;
+				else if (c.detected === 'mobile') mbCnt++;
+			});
+			uci.sections('campusguard', 'client', function(sec) {
+				if (sec.enabled !== '0') {
+					ruleCnt++;
+					if (sec.ban === '1') banCnt++;
+				}
+			});
 
-		s = m.section(form.NamedSection, 'dual', 'dual', _('在线终端自动识别列表'));
-		s.anonymous = true;
-		s.render = function() {
-			var rows = [
-				E('tr', { 'class': 'tr table-titles' }, [
-					E('th', { 'class': 'th' }, _('IP 地址')),
-					E('th', { 'class': 'th' }, _('MAC 地址')),
-					E('th', { 'class': 'th' }, _('主机名')),
-					E('th', { 'class': 'th' }, _('DHCP Vendor (Opt 60)')),
-					E('th', { 'class': 'th' }, _('自动分类')),
-					E('th', { 'class': 'th' }, _('快捷管控'))
-				])
-			];
-			if (!clients.length) {
-				rows.push(E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td', 'colspan': '6' }, _('当前暂无在线局域网终端记录。'))
+			var rows = [];
+			if (!list.length) {
+				rows.push(E('tr', {}, [
+					E('td', { 'colspan': '5', 'class': 'cw-empty' }, _('当前暂无在线局域网终端记录。'))
 				]));
 			} else {
-				clients.forEach(function(c) {
-					rows.push(E('tr', { 'class': 'tr' }, [
-						E('td', { 'class': 'td' }, c.ip || '-'),
-						E('td', { 'class': 'td' }, c.mac || '-'),
-						E('td', { 'class': 'td' }, c.hostname || '-'),
-						E('td', { 'class': 'td' }, c.vendor || '-'),
-						E('td', { 'class': 'td' }, clsBadge(c.detected)),
-						E('td', { 'class': 'td' }, [
-							E('button', { 'class': 'cbi-button cbi-button-action', 'style': 'margin-right:4px', 'click': function() { quickAssign(c, 'pc', null); } }, _('走PC口')),
-							E('button', { 'class': 'cbi-button cbi-button-action', 'style': 'margin-right:4px', 'click': function() { quickAssign(c, 'mobile', null); } }, _('走手机口')),
-							E('button', { 'class': 'cbi-button cbi-button-reset', 'style': 'margin-right:4px', 'click': function() { quickAssign(c, 'auto', false); } }, _('恢复自动/解禁')),
-							E('button', { 'class': 'cbi-button cbi-button-negative', 'click': function() { quickAssign(c, null, true); } }, _('一键禁网'))
-						])
+				list.forEach(function(c) {
+					rows.push(E('tr', {}, [
+						E('td', {}, [
+							E('div', { 'style': 'font-weight:600;' }, c.hostname || _('未命名设备')),
+							E('div', { 'class': 'cw-mono', 'style': 'opacity:.72;font-size:11.5px;' }, c.ip || '-')
+						]),
+						E('td', { 'class': 'cw-mono' }, c.mac || '-'),
+						E('td', { 'class': 'cw-mono', 'style': 'opacity:.8;max-width:200px;word-break:break-all;' }, c.vendor || '-'),
+						E('td', {}, clsPill(c.detected)),
+						E('td', { 'style': 'text-align:right;' }, E('div', { 'class': 'cw-btn-group', 'style': 'justify-content:flex-end;' }, [
+							E('button', { 'class': 'cbi-button cbi-button-action cw-btn-xs', 'click': function() { quickAssign(c, 'pc', null); } }, _('PC口')),
+							E('button', { 'class': 'cbi-button cbi-button-action cw-btn-xs', 'click': function() { quickAssign(c, 'mobile', null); } }, _('手机口')),
+							E('button', { 'class': 'cbi-button cbi-button-reset cw-btn-xs', 'click': function() { quickAssign(c, 'auto', false); } }, _('自动/解禁')),
+							E('button', { 'class': 'cbi-button cbi-button-negative cw-btn-xs', 'click': function() { quickAssign(c, null, true); } }, _('禁网'))
+						]))
 					]));
 				});
 			}
-			return E('div', { 'class': 'cbi-section' }, [
-				E('table', { 'class': 'table' }, rows)
-			]);
+
+			listHost.innerHTML = '';
+			listHost.appendChild(E('div', { 'class': 'cw-page' }, [
+				E('div', { 'class': 'cw-hero' }, [
+					E('div', {}, [
+						E('div', { 'class': 'cw-hero-title' }, _('终端分类与精细管控')),
+						E('p', { 'class': 'cw-hero-desc' }, _('基于 dnsmasq Option 60 / Option 55 / 主机名自动识别局域网 PC 与手机，支持按设备指定双线出口、一键禁网拉黑与独立限速。'))
+					]),
+					E('div', { 'class': 'cw-hero-actions' }, [
+						E('button', {
+							'class': 'cbi-button cbi-button-action',
+							'click': function() {
+								callClients().then(function(res) {
+									renderList(res || []);
+								});
+							}
+						}, _('刷新在线终端'))
+					])
+				]),
+				E('div', { 'class': 'cw-grid' }, [
+					cgui.kpi(_('在线终端总数'), String(list.length), _('局域网活跃 DHCP 租约'), 'ok'),
+					cgui.kpi(_('已识别 PC 终端'), String(pcCnt), _('Windows / macOS / Linux'), 'info'),
+					cgui.kpi(_('已识别移动终端'), String(mbCnt), _('Android / iOS 设备'), 'purple'),
+					cgui.kpi(_('手动覆盖 / 禁网'), ruleCnt + ' / ' + banCnt, _('手动规则优先于自动分类'), banCnt > 0 ? 'err' : 'warn')
+				]),
+				E('div', { 'class': 'cw-card', 'style': 'margin-bottom:14px;' }, [
+					E('div', { 'class': 'cw-card-hd' }, [
+						E('h3', { 'class': 'cw-card-title' }, _('在线终端自动识别列表')),
+						cgui.pill('info', list.length + ' 台在线', false)
+					]),
+					E('div', { 'style': 'overflow-x:auto;' }, [
+						E('table', { 'class': 'cw-tbl' }, [
+							E('thead', {}, E('tr', {}, [
+								E('th', {}, _('终端 / IP')),
+								E('th', {}, _('MAC 地址')),
+								E('th', {}, _('DHCP Vendor (Opt 60)')),
+								E('th', {}, _('自动分类')),
+								E('th', { 'style': 'text-align:right;' }, _('快捷管控'))
+							])),
+							E('tbody', {}, rows)
+						])
+					])
+				])
+			]));
+		};
+		renderList(clients);
+
+		m = new form.Map('campusguard');
+
+		s = m.section(form.NamedSection, 'dual', 'dual');
+		s.anonymous = true;
+		s.render = function() {
+			return listHost;
 		};
 
 		s = m.section(form.GridSection, 'client', _('手动终端规则（优先级高于自动识别）'));

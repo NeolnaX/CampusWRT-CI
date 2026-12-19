@@ -58,8 +58,9 @@ UPDATE_PACKAGE "uarf" "NeolnaX/ua2f-rs" "main"
 # 2. VIKINGYFY curated packages (homeproxy / sing-box / miniupnpd / luci-app-upnp)
 UPDATE_PACKAGE "viking" "VIKINGYFY/packages" "main" "" "axonhub gecoosac miniupnpd sing-box luci-app-homeproxy luci-app-upnp luci-app-wolultra"
 
-# 2b. Default LuCI Theme & Dashboard (VIKINGYFY/OpenWRT-CI default: vantage)
-UPDATE_PACKAGE "vantage" "anothaDev/luci-theme-vantage" "main"
+# 2b. Default LuCI Theme & Dashboard (MaoFan: luci-theme-maofan + luci-app-maofan + maofan-data + maofan-stun)
+rm -rf ./package/luci-theme-vantage
+UPDATE_PACKAGE "maofan" "huladabang/luci-theme-maofan" "main"
 
 # 3. Open-source Campus Network Dialers (Ruijie 802.1X, MiniEAP, Dr.COM, AnLang ATClient)
 UPDATE_PACKAGE "mentohust" "KyleRicardo/MentoHUST-OpenWrt-ipk" "master"

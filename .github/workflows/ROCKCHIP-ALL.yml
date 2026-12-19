@@ -30,7 +30,7 @@ jobs:
     uses: ./.github/workflows/WRT-CORE.yml
     with:
       WRT_CONFIG: ROCKCHIP
-      WRT_THEME: vantage
+      WRT_THEME: maofan
       WRT_NAME: CampusWRT
       WRT_SSID: CampusWRT
       WRT_WORD: 12345678

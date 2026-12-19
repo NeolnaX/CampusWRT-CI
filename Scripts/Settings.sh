@@ -7,7 +7,7 @@ set -euo pipefail
 CI_ROOT="${GITHUB_WORKSPACE:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
 WRT_IP="${WRT_IP:-192.168.100.1}"
 WRT_NAME="${WRT_NAME:-CampusWRT}"
-WRT_THEME="${WRT_THEME:-vantage}"
+WRT_THEME="${WRT_THEME:-maofan}"
 WRT_SSID="${WRT_SSID:-CampusWRT}"
 WRT_WORD="${WRT_WORD:-12345678}"
 WRT_MARK="${WRT_MARK:-CampusWRT}"
@@ -21,7 +21,22 @@ if [ "$WRT_THEME" != "bootstrap" ]; then
 	find ./feeds/luci/collections/ -type f -name "Makefile" -exec sed -i "s/luci-theme-bootstrap/luci-theme-$WRT_THEME/g" {} + 2>/dev/null || true
 	echo "CONFIG_PACKAGE_luci-theme-$WRT_THEME=y" >> ./.config
 	echo "CONFIG_PACKAGE_luci-app-$WRT_THEME=y" >> ./.config
-	echo "CONFIG_PACKAGE_luci-app-$WRT_THEME-config=y" >> ./.config
+	if [ "$WRT_THEME" = "maofan" ]; then
+		echo "CONFIG_PACKAGE_maofan-data=y" >> ./.config
+		echo "CONFIG_PACKAGE_maofan-stun=y" >> ./.config
+	else
+		echo "CONFIG_PACKAGE_luci-app-$WRT_THEME-config=y" >> ./.config
+	fi
+	mkdir -p ./package/base-files/files/etc/uci-defaults
+	cat > ./package/base-files/files/etc/uci-defaults/99-campuswrt-theme <<EOF
+#!/bin/sh
+if [ -d "/www/luci-static/${WRT_THEME}" ]; then
+	uci -q set luci.main.mediaurlbase="/luci-static/${WRT_THEME}"
+	uci -q commit luci
+fi
+exit 0
+EOF
+	chmod 0755 ./package/base-files/files/etc/uci-defaults/99-campuswrt-theme
 fi
 
 # Update LuCI flash/reset default IP hint

@@ -240,7 +240,7 @@ jobs:
           [ -f "$GITHUB_WORKSPACE/build-reports/feeds.buildinfo" ] && cp -f "$GITHUB_WORKSPACE/build-reports/feeds.buildinfo" "./upload/Feeds-${WRT_CONFIG}-${WRT_DATE}.buildinfo" || true
           if [[ "$WRT_TEST" != 'true' ]]; then
             echo "WRT_KVER=$(find ./bin/targets/ -type f -name '*.manifest' -exec grep -oP '^kernel - \K[\d\.]+' {} \; | head -n1)" >> "$GITHUB_ENV"
-            echo "WRT_LIST=$(find ./bin/targets/ -type f -name '*.manifest' -exec grep -oP '^(luci-theme-|luci-app-|uarf|campusguard|campusauth|campus-netkeeper)[^ ]*' {} \; | sort -u | tr '\n' ' ')" >> "$GITHUB_ENV"
+            echo "WRT_LIST=$(find ./bin/targets/ -type f -name '*.manifest' -exec grep -oP '^(luci-theme-|luci-app-|maofan-|uarf|campusguard|campusauth|campus-netkeeper)[^ ]*' {} \; | sort -u | tr '\n' ' ')" >> "$GITHUB_ENV"
 
             # Ensure qcow2 & vmdk are always generated for x86 if missing
             if [[ "$WRT_TARGET" == "x86" ]]; then

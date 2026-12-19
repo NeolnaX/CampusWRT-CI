@@ -69,9 +69,28 @@ cg_apply_dns_rules() {
 			fi
 		done
 	else
-		if [ -x /etc/init.d/https-dns-proxy ] && ! pidof https-dns-proxy >/dev/null 2>&1; then
-			/etc/init.d/https-dns-proxy enable >/dev/null 2>&1 || true
-			/etc/init.d/https-dns-proxy start >/dev/null 2>&1 || true
+		if [ -x /etc/init.d/https-dns-proxy ]; then
+			if ! pidof https-dns-proxy >/dev/null 2>&1; then
+				/etc/init.d/https-dns-proxy enable >/dev/null 2>&1 || true
+				/etc/init.d/https-dns-proxy start >/dev/null 2>&1 || true
+			fi
+			# Explicitly wire dnsmasq upstream to local https-dns-proxy listeners so switching
+			# campus_dhcp -> doh or setting dnsmasq_config_update='-' never leaks plaintext DNS.
+			local doh_ports="" cur_servers srv_item
+			doh_ports="$(uci -q show https-dns-proxy 2>/dev/null | sed -n "s/^https-dns-proxy\.[^=]*\.listen_port='\([0-9]*\)'$/\1/p" | sort -u)"
+			[ -n "$doh_ports" ] || doh_ports="5053 5054"
+			if [ "$(uci -q get dhcp.@dnsmasq[0].noresolv)" != "1" ]; then
+				uci set dhcp.@dnsmasq[0].noresolv='1'
+				changed_dhcp=1
+			fi
+			cur_servers="$(uci -q get dhcp.@dnsmasq[0].server || true)"
+			for srv_item in $doh_ports; do
+				local ep="127.0.0.1#${srv_item}"
+				if ! printf '%s\n' "$cur_servers" | grep -qw "$ep"; then
+					uci add_list "dhcp.@dnsmasq[0].server=${ep}"
+					changed_dhcp=1
+				fi
+			done
 		fi
 	fi
 
@@ -95,11 +114,11 @@ address=/mon.snssdk.com/0.0.0.0
 address=/data.mistat.xiaomi.com/0.0.0.0
 address=/metrics.data.hicloud.com/0.0.0.0
 address=/opaddin.example/0.0.0.0
-address=/btrace.qq.com/0.0.0.1
-address=/rs1.qq.com/0.0.0.1
-address=/rs2.qq.com/0.0.0.1
-address=/ts1.qq.com/0.0.0.1
-address=/ts2.qq.com/0.0.0.1
+address=/btrace.qq.com/0.0.0.0
+address=/rs1.qq.com/0.0.0.0
+address=/rs2.qq.com/0.0.0.0
+address=/ts1.qq.com/0.0.0.0
+address=/ts2.qq.com/0.0.0.0
 address=/epdg.epc.mnc011.mcc460.pub.3gppnetwork.org/0.0.0.0
 server=/in-addr.arpa/
 server=/ip6.arpa/
@@ -185,9 +204,9 @@ EOF
 			cat >> "$tmpf" <<'EOF'
 # CampusGuard DPI-style nftset traffic classification (mirrors dpimark.ko)
 # 1. Game patch/resource CDNs, storefronts, anti-cheat & game servers -> bypass UARF NFQUEUE & fast-path flowtable (L3 TTL/IPID stays active)
-nftset=/down.qq.com/down-update.qq.com/downv6.qq.com/dldir1.qq.com/dnet.mb.qq.com/4#inet#campusguard#game_cdn_ips
-nftset=/dlied4.myapp.com/dlied5.myapp.com/dlied5sdk.myapp.com/sqdd.myapp.com/4#inet#campusguard#game_cdn_ips
-nftset=/gcloudsdk.com/gcloud.qq.com/gcloudcs.com/gcloudsvcs.com/gcld.qq.com/smoba.qq.com/tcdnos.com/igame.qq.com/ingame.qq.com/tgpa.qq.com/4#inet#campusguard#game_cdn_ips
+nftset=/down.qq.com/down-update.qq.com/downv6.qq.com/dldir1.qq.com/dnet.mb.qq.com/dlied1.qq.com/dlied6.qq.com/4#inet#campusguard#game_cdn_ips
+nftset=/dlied1.myapp.com/dlied4.myapp.com/dlied5.myapp.com/dlied5sdk.myapp.com/sqdd.myapp.com/tcdn.qq.com/cdn-go.cn/4#inet#campusguard#game_cdn_ips
+nftset=/gcloudsdk.com/gcloud.qq.com/gcloudcs.com/gcloudsvcs.com/gcld.qq.com/smoba.qq.com/pvp.qq.com/sgame.qq.com/sgameglobal.com/msdk.qq.com/itop.qq.com/puffer.qq.com/dolphin.qq.com/tcdnos.com/igame.qq.com/ingame.qq.com/tgpa.qq.com/4#inet#campusguard#game_cdn_ips
 nftset=/wegame.com/wegame.com.cn/tgp.qq.com/rail.qq.com/game.qq.com/qt.qq.com/ptlogin2.qq.com/4#inet#campusguard#game_cdn_ips
 nftset=/anticheatexpert.com/gamesafe.qq.com/ace.qq.com/tguard.qq.com/tp.qq.com/pvp.ingame.qq.com/val.qq.com/valorant.qq.com/val-api.qq.com/4#inet#campusguard#game_cdn_ips
 nftset=/biligame.net/biligame.com/manjuu.com/biliapi.net/4#inet#campusguard#game_cdn_ips

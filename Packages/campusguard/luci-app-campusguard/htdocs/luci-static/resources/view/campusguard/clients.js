@@ -12,6 +12,12 @@ var callClients = rpc.declare({
 	expect: { clients: [] }
 });
 
+var callQosSetClient = rpc.declare({
+	object: 'luci.campusqos',
+	method: 'set_client',
+	params: ['ip', 'dl_kbps', 'ul_kbps', 'priority']
+});
+
 function clsPill(cls) {
 	if (cls === 'pc') return cgui.pill('info', 'PC · WAN1');
 	if (cls === 'mobile') return cgui.pill('purple', 'Mobile · WAN2');
@@ -31,7 +37,7 @@ return view.extend({
 		var clients = data[0] || [];
 		var m, s, o;
 
-		var quickAssign = function(c, routeVal, banVal) {
+		var quickAssign = function(c, routeVal, banVal, httpdnsVal) {
 			var found = null;
 			uci.sections('campusguard', 'client', function(sec) {
 				if ((c.ip && sec.ip === c.ip) || (c.mac && sec.mac && sec.mac.toLowerCase() === c.mac.toLowerCase()))
@@ -44,11 +50,25 @@ return view.extend({
 			if (c.mac) uci.set('campusguard', sid, 'mac', c.mac);
 			if (routeVal !== null) uci.set('campusguard', sid, 'route', routeVal);
 			if (banVal !== null) uci.set('campusguard', sid, 'ban', banVal ? '1' : '0');
+			if (httpdnsVal !== null && httpdnsVal !== undefined) uci.set('campusguard', sid, 'httpdns_bypass', httpdnsVal ? '1' : '0');
 			return uci.save().then(function() {
 				return uci.apply();
 			}).then(function() {
 				ui.addNotification(null, E('p', _('已更新终端 %s 策略并重载 nftables。').format(c.ip || c.mac)), 'info');
 				window.location.reload();
+			});
+		};
+
+		var quickQosVip = function(c) {
+			if (!c.ip) return;
+			callQosSetClient(c.ip, 0, 0, 'gaming').then(function(r) {
+				if (r && r.ok) {
+					ui.addNotification(null, E('p', _('已将 %s (%s) 设为 CampusQoS 电竞 VIP（P0 免排队，5ms 热生效）。').format(c.hostname || c.ip, c.ip)), 'info');
+				} else {
+					ui.addNotification(null, E('p', _('同步 CampusQoS 失败，请确认已安装并启用 CampusQoS。')), 'warning');
+				}
+			}).catch(function() {
+				ui.addNotification(null, E('p', _('未检测到 CampusQoS 插件服务。')), 'warning');
 			});
 		};
 
@@ -82,10 +102,12 @@ return view.extend({
 						E('td', { 'class': 'cw-mono', 'style': 'opacity:.8;max-width:200px;word-break:break-all;' }, c.vendor || '-'),
 						E('td', {}, clsPill(c.detected)),
 						E('td', { 'style': 'text-align:right;' }, E('div', { 'class': 'cw-btn-group', 'style': 'justify-content:flex-end;' }, [
-							E('button', { 'class': 'cbi-button cbi-button-action cw-btn-xs', 'click': function() { quickAssign(c, 'pc', null); } }, _('PC口')),
-							E('button', { 'class': 'cbi-button cbi-button-action cw-btn-xs', 'click': function() { quickAssign(c, 'mobile', null); } }, _('手机口')),
-							E('button', { 'class': 'cbi-button cbi-button-reset cw-btn-xs', 'click': function() { quickAssign(c, 'auto', false); } }, _('自动/解禁')),
-							E('button', { 'class': 'cbi-button cbi-button-negative cw-btn-xs', 'click': function() { quickAssign(c, null, true); } }, _('禁网'))
+							E('button', { 'class': 'cbi-button cbi-button-apply cw-btn-xs', 'click': function() { quickQosVip(c); } }, _('QoS VIP')),
+							E('button', { 'class': 'cbi-button cbi-button-action cw-btn-xs', 'click': function() { quickAssign(c, null, null, true); } }, _('放行DoH')),
+							E('button', { 'class': 'cbi-button cbi-button-action cw-btn-xs', 'click': function() { quickAssign(c, 'pc', null, null); } }, _('PC口')),
+							E('button', { 'class': 'cbi-button cbi-button-action cw-btn-xs', 'click': function() { quickAssign(c, 'mobile', null, null); } }, _('手机口')),
+							E('button', { 'class': 'cbi-button cbi-button-reset cw-btn-xs', 'click': function() { quickAssign(c, 'auto', false, false); } }, _('自动/解禁')),
+							E('button', { 'class': 'cbi-button cbi-button-negative cw-btn-xs', 'click': function() { quickAssign(c, null, true, null); } }, _('禁网'))
 						]))
 					]));
 				});
@@ -169,6 +191,10 @@ return view.extend({
 		o.default = 'auto';
 
 		o = s.option(form.Flag, 'ban', _('一键禁网'));
+		o.default = '0';
+		o.rmempty = false;
+
+		o = s.option(form.Flag, 'httpdns_bypass', _('免 HttpDNS 拦截'));
 		o.default = '0';
 		o.rmempty = false;
 

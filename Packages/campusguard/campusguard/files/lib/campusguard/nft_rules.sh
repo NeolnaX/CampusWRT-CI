@@ -115,8 +115,8 @@ cg_apply_nft_rules() {
 	[ -n "$wan_mb_dev" ] || wan_mb_dev="$(uci -q get "network.${wan_mb_iface}.device")"
 	network_get_ipaddr wan_mb_ip "$wan_mb_iface"
 
-	# Collect per-client UCI policies (manual route override, ban, KB/s rate cap)
-	local manual_pc_elems="" manual_mb_elems="" banned_ip_elems="" banned_mac_elems="" rate_limited_elems=""
+	# Collect per-client UCI policies (manual route override, ban, HttpDNS bypass, KB/s rate cap)
+	local manual_pc_elems="" manual_mb_elems="" banned_ip_elems="" banned_mac_elems="" rate_limited_elems="" httpdns_bypass_elems=""
 	local dhcp_pc_elems="" dhcp_mb_elems=""
 	local rate_rules_file="/tmp/campusguard/rate_rules.nft.frag"
 	mkdir -p /tmp/campusguard
@@ -133,13 +133,14 @@ cg_apply_nft_rules() {
 
 	_cg_collect_client() {
 		local cfg="$1"
-		local c_en c_ip c_mac c_route c_ban c_dl c_ul
+		local c_en c_ip c_mac c_route c_ban c_hb c_dl c_ul
 		config_get_bool c_en "$cfg" enabled 1
 		[ "$c_en" = "1" ] || return 0
 		config_get c_ip "$cfg" ip ""
 		config_get c_mac "$cfg" mac ""
 		config_get c_route "$cfg" route "auto"
 		config_get_bool c_ban "$cfg" ban 0
+		config_get_bool c_hb "$cfg" httpdns_bypass 0
 		config_get c_dl "$cfg" dl_kbps 0
 		config_get c_ul "$cfg" ul_kbps 0
 
@@ -158,6 +159,7 @@ cg_apply_nft_rules() {
 		fi
 
 		if [ -n "$c_ip" ]; then
+			[ "$c_hb" = "1" ] && httpdns_bypass_elems="$(_cg_append_elem "$httpdns_bypass_elems" "$c_ip")"
 			case "$c_route" in
 				pc)     manual_pc_elems="$(_cg_append_elem "$manual_pc_elems" "$c_ip")" ;;
 				mobile) manual_mb_elems="$(_cg_append_elem "$manual_mb_elems" "$c_ip")" ;;
@@ -302,6 +304,10 @@ cg_apply_nft_rules() {
 		echo "        type ipv4_addr"
 		[ -n "$rate_limited_elems" ] && echo "        elements = { $rate_limited_elems }"
 		echo "    }"
+		echo "    set httpdns_bypass_ips {"
+		echo "        type ipv4_addr"
+		[ -n "$httpdns_bypass_elems" ] && echo "        elements = { $httpdns_bypass_elems }"
+		echo "    }"
 		# Dynamic dnsmasq nftset sets for DPI-style traffic classification (mirrors dpimark.ko)
 		echo "    set game_cdn_ips {"
 		echo "        type ipv4_addr"
@@ -413,9 +419,9 @@ cg_apply_nft_rules() {
 		fi
 		if [ "$block_httpdns" = "1" ]; then
 			# Reject LAN direct-IP HttpDNS / public DoH endpoints immediately so apps fall back to router dnsmasq (router OUTPUT https-dns-proxy is unaffected)
-			local httpdns_ips="{ 1.0.0.1, 1.1.1.1, 1.12.12.12, 8.8.4.4, 8.8.8.8, 9.9.9.9, 119.28.28.28, 119.29.29.29, 120.53.53.53, 180.76.76.200, 203.107.1.1, 203.107.1.33, 203.107.1.34, 223.5.5.5, 223.6.6.6 }"
-			echo "        iifname ${lan_in_expr} tcp dport { 80, 443 } ip daddr ${httpdns_ips} counter reject with tcp reset comment \"cg_httpdns\""
-			echo "        iifname ${lan_in_expr} udp dport 443 ip daddr ${httpdns_ips} counter reject comment \"cg_httpdns\""
+			local httpdns_ips="{ 1.0.0.1, 1.1.1.1, 1.12.12.12, 8.8.4.4, 8.8.8.8, 9.9.9.9, 119.28.28.28, 119.29.29.29, 120.53.53.53, 180.76.76.200, 182.254.116.116, 182.254.116.117, 203.107.1.1, 203.107.1.33, 203.107.1.34, 223.5.5.5, 223.6.6.6 }"
+			echo "        iifname ${lan_in_expr} ip saddr != @httpdns_bypass_ips tcp dport { 80, 443 } ip daddr ${httpdns_ips} counter reject with tcp reset comment \"cg_httpdns\""
+			echo "        iifname ${lan_in_expr} ip saddr != @httpdns_bypass_ips udp dport 443 ip daddr ${httpdns_ips} counter reject comment \"cg_httpdns\""
 			if [ "$ipv6_guard" = "0" ]; then
 				local httpdns_ip6s="{ 2001:4860:4860::8888, 2001:4860:4860::8844, 2606:4700:4700::1111, 2606:4700:4700::1001, 2620:fe::fe, 2400:3200::1, 2400:3200:baba::1, 2402:4e00::, 240c::6666 }"
 				echo "        iifname ${lan_in_expr} tcp dport { 80, 443 } ip6 daddr ${httpdns_ip6s} counter reject with tcp reset comment \"cg_httpdns\""

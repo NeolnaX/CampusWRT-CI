@@ -70,27 +70,117 @@ cg_apply_dns_rules() {
 		done
 	else
 		if [ -x /etc/init.d/https-dns-proxy ]; then
-			if ! pidof https-dns-proxy >/dev/null 2>&1; then
+			# Reconcile /etc/config/https-dns-proxy directly from CampusGuard UCI so
+			# luci-app-https-dns-proxy is unnecessary and CampusGuard is the single owner
+			# of dnsmasq upstream + DoT/DoQ/HttpDNS firewall policy.
+			local doh_preset p_url p_boot s_url s_boot
+			doh_preset="$(uci -q get campusguard.main.doh_preset || echo cn_dual)"
+			case "$doh_preset" in
+				ali_only)
+					p_url="https://223.5.5.5/dns-query"
+					p_boot="223.5.5.5,223.6.6.6"
+					s_url=""
+					s_boot=""
+					;;
+				tencent_only)
+					p_url="https://1.12.12.12/dns-query"
+					p_boot="119.29.29.29,119.28.28.28"
+					s_url=""
+					s_boot=""
+					;;
+				cf_google)
+					p_url="https://1.1.1.1/dns-query"
+					p_boot="1.1.1.1,1.0.0.1"
+					s_url="https://8.8.8.8/dns-query"
+					s_boot="8.8.8.8,8.8.4.4"
+					;;
+				custom)
+					p_url="$(uci -q get campusguard.main.doh_primary_url || echo https://223.5.5.5/dns-query)"
+					p_boot="$(uci -q get campusguard.main.doh_primary_bootstrap || echo 223.5.5.5,223.6.6.6)"
+					s_url="$(uci -q get campusguard.main.doh_secondary_url || true)"
+					s_boot="$(uci -q get campusguard.main.doh_secondary_bootstrap || true)"
+					[ -n "$p_url" ] || p_url="https://223.5.5.5/dns-query"
+					[ -n "$p_boot" ] || p_boot="223.5.5.5,223.6.6.6"
+					;;
+				cn_dual|*)
+					p_url="https://223.5.5.5/dns-query"
+					p_boot="223.5.5.5,223.6.6.6"
+					s_url="https://1.12.12.12/dns-query"
+					s_boot="119.29.29.29,119.28.28.28"
+					;;
+			esac
+
+			local doh_tmp="/tmp/campusguard-doh.uci.tmp"
+			cat > "$doh_tmp" <<EOF
+
+config main 'config'
+	option canary_domains_icloud '0'
+	option canary_domains_mozilla '0'
+	option dnsmasq_config_update '-'
+	option force_dns '0'
+	option notrack_dns '1'
+	option procd_trigger_wan6 '0'
+	option user 'nobody'
+	option group 'nogroup'
+	option listen_addr '127.0.0.1'
+	option force_ip_family 'auto'
+
+config https-dns-proxy
+	option resolver_url '${p_url}'
+	option bootstrap_dns '${p_boot}'
+	option listen_addr '127.0.0.1'
+	option listen_port '5053'
+	option user 'nobody'
+	option group 'nogroup'
+EOF
+			if [ -n "$s_url" ]; then
+				cat >> "$doh_tmp" <<EOF
+
+config https-dns-proxy
+	option resolver_url '${s_url}'
+	option bootstrap_dns '${s_boot:-119.29.29.29,119.28.28.28}'
+	option listen_addr '127.0.0.1'
+	option listen_port '5054'
+	option user 'nobody'
+	option group 'nogroup'
+EOF
+			fi
+
+			local doh_changed=0
+			if [ ! -f /etc/config/https-dns-proxy ] || ! cmp -s "$doh_tmp" /etc/config/https-dns-proxy; then
+				mv -f "$doh_tmp" /etc/config/https-dns-proxy
+				doh_changed=1
+			else
+				rm -f "$doh_tmp"
+			fi
+
+			if [ "$doh_changed" -eq 1 ]; then
+				/etc/init.d/https-dns-proxy enable >/dev/null 2>&1 || true
+				/etc/init.d/https-dns-proxy restart >/dev/null 2>&1 || true
+			elif ! pidof https-dns-proxy >/dev/null 2>&1; then
 				/etc/init.d/https-dns-proxy enable >/dev/null 2>&1 || true
 				/etc/init.d/https-dns-proxy start >/dev/null 2>&1 || true
 			fi
-			# Explicitly wire dnsmasq upstream to local https-dns-proxy listeners so switching
-			# campus_dhcp -> doh or setting dnsmasq_config_update='-' never leaks plaintext DNS.
-			local doh_ports="" cur_servers srv_item
-			doh_ports="$(uci -q show https-dns-proxy 2>/dev/null | sed -n "s/^https-dns-proxy\.[^=]*\.listen_port='\([0-9]*\)'$/\1/p" | sort -u)"
-			[ -n "$doh_ports" ] || doh_ports="5053 5054"
+
+			# Explicitly wire dnsmasq upstream to active local https-dns-proxy listeners
+			local want_ports="5053" cur_servers srv_item
+			[ -n "$s_url" ] && want_ports="5053 5054"
 			if [ "$(uci -q get dhcp.@dnsmasq[0].noresolv)" != "1" ]; then
 				uci set dhcp.@dnsmasq[0].noresolv='1'
 				changed_dhcp=1
 			fi
 			cur_servers="$(uci -q get dhcp.@dnsmasq[0].server || true)"
-			for srv_item in $doh_ports; do
+			for srv_item in $want_ports; do
 				local ep="127.0.0.1#${srv_item}"
 				if ! printf '%s\n' "$cur_servers" | grep -qw "$ep"; then
 					uci add_list "dhcp.@dnsmasq[0].server=${ep}"
 					changed_dhcp=1
 				fi
 			done
+			if [ -z "$s_url" ] && printf '%s\n' "$cur_servers" | grep -qw "127.0.0.1#5054"; then
+				uci -q del_list "dhcp.@dnsmasq[0].server=127.0.0.1#5054" || true
+				changed_dhcp=1
+			fi
 		fi
 	fi
 

@@ -77,6 +77,12 @@ WAN_REQ="$(uci -q get "network.${WAN_PC_IFACE}.reqopts" || true)"
 
 DNS_CONF=0
 [ -f /tmp/dnsmasq.d/campusguard.conf ] && DNS_CONF=1
+DNS_UPSTREAM_MODE="$(uci -q get campusguard.main.dns_upstream_mode || echo doh)"
+DOH_PRESET="$(uci -q get campusguard.main.doh_preset || echo cn_dual)"
+DOH_RUNNING=0
+pidof https-dns-proxy >/dev/null 2>&1 && DOH_RUNNING=1
+DOH_ENDPOINTS="$(uci -q show https-dns-proxy 2>/dev/null | sed -n "s/^https-dns-proxy\.[^=]*\.resolver_url='\([^']*\)'$/\1/p" | sed 's|https://||; s|/dns-query||' | tr '\n' '+' | sed 's/+$//')"
+[ -n "$DOH_ENDPOINTS" ] || DOH_ENDPOINTS="none"
 DNS_BLOCK_HTTPDNS="$(uci -q get campusguard.main.dns_block_httpdns || echo 1)"
 FILTER_AAAA="$(uci -q get dhcp.@dnsmasq[0].filter_aaaa || echo 0)"
 FILTER_HTTPS="$(uci -q get dhcp.@dnsmasq[0].filter_https || echo 0)"
@@ -159,6 +165,10 @@ if [ "$JSON_OUT" -eq 1 ]; then
   "dhcp_hostname": "$(json_esc "${WAN_HOST:-none}")",
   "dhcp_reqopts": "$(json_esc "${WAN_REQ:-none}")",
   "dns_blocklist": $DNS_CONF,
+  "dns_upstream_mode": "$(json_esc "$DNS_UPSTREAM_MODE")",
+  "doh_running": ${DOH_RUNNING:-0},
+  "doh_preset": "$(json_esc "$DOH_PRESET")",
+  "doh_endpoints": "$(json_esc "$DOH_ENDPOINTS")",
   "dns_block_httpdns": ${DNS_BLOCK_HTTPDNS:-1},
   "dns_filter_aaaa": ${FILTER_AAAA:-0},
   "dns_filter_https": ${FILTER_HTTPS:-0},

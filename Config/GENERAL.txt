@@ -52,7 +52,8 @@ CONFIG_PACKAGE_dnsmasq_full_dhcp=y
 CONFIG_PACKAGE_dnsmasq_full_dhcpv6=y
 CONFIG_PACKAGE_dnsmasq_full_nftset=y
 CONFIG_PACKAGE_https-dns-proxy=y
-CONFIG_PACKAGE_luci-app-https-dns-proxy=y
+# luci-app-https-dns-proxy is intentionally omitted because CampusGuard manages https-dns-proxy directly
+CONFIG_PACKAGE_luci-app-https-dns-proxy=n
 
 # === L2 Optional Tunnel / Game UDP Split (User-Supplied Compliant Node) ===
 CONFIG_PACKAGE_luci-app-homeproxy=y

@@ -86,12 +86,14 @@ return view.extend({
 					]),
 				kvCard(_('3. DNS / 协议防泄漏与分流'),
 					cgui.pill(st.dpi_split ? 'ok' : 'muted', st.dpi_split ? '业务分流已开启' : '未开启', false), [
+						[_('内置 DoH 加密引擎'), st.dns_upstream_mode === 'campus_dhcp'
+							? cgui.pill('info', '校内 DHCP 直连模式', false)
+							: cgui.pill(st.doh_running == 1 ? 'ok' : 'err', st.doh_running == 1 ? ('运行中 · ' + (st.doh_endpoints || 'DoH')) : 'DoH 未运行')],
 						[_('埋点 / PCDN / STUN'), '埋点=%s · PCDN=%s · STUN=%s'.format(st.dns_blocklist ? 'ON' : 'OFF', st.block_pcdn ? 'ON' : 'OFF', st.block_stun ? 'ON' : 'OFF')],
 						[_('AAAA / NTP / 低TTL Ping'), 'AAAA=%s · NTP=%s · Ping=%s'.format(st.dns_filter_aaaa ? 'ON' : 'OFF', st.ntp_server ? 'ON' : 'OFF', st.icmp_drop_low_ttl ? 'ON' : 'OFF')],
 						[_('IPv6 防护策略'), st.ipv6_guard ? '严格阻断 LAN IPv6' : (st.ipv6_nat66 ? '教育网 IPv6 NAT66 单终端伪装' : '放行 IPv6 + HopLimit 归一')],
 						[_('游戏/CDN 白名单规模'), (st.dpi_game_ips || 0) + ' 个动态 IP'],
-						[_('PC / 手机归口规模'), 'PC=' + (st.dpi_pc_ips || 0) + ' · MB=' + (st.dpi_mb_ips || 0)],
-						[_('高危探测 UDP 阻断集'), (st.dpi_drop_ips || 0) + ' 个目标 IP']
+						[_('PC / 手机 / 高危 UDP'), 'PC=' + (st.dpi_pc_ips || 0) + ' · MB=' + (st.dpi_mb_ips || 0) + ' · DROP=' + (st.dpi_drop_ips || 0)]
 					]),
 				kvCard(_('4. WAN 出口与双线路由表'),
 					cgui.pill(st.wan_pc_ip && st.wan_pc_ip !== 'none' ? 'ok' : 'warn', st.wan_pc_ip || '无 WAN IP'), [

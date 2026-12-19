@@ -249,10 +249,40 @@ return view.extend({
 
 		/* Tab 4: DNS / 泄漏防护 / 游戏分流 */
 		o = s.taboption('proto', form.ListValue, 'dns_upstream_mode', _('DNS 上游解析模式'),
-			_('若学校有大量非 .edu.cn 的冷门内网域名，可切换为“校内兼容模式”直接走学校 DHCP DNS。'));
+			_('内置托管 https-dns-proxy（DoH 加密上游），无需额外配置独立的 HTTPS DNS 代理页面；若学校有大量非 .edu.cn 的冷门内网域名，可切为“校内兼容模式”。'));
 		o.value('doh', _('DoH 隐私分流（公网走加密 DoH，校园域名直连校内 DNS）'));
 		o.value('campus_dhcp', _('校内兼容模式（全部直连学校 DHCP DNS，冷门内网全兼容）'));
 		o.default = 'doh';
+
+		o = s.taboption('proto', form.ListValue, 'doh_preset', _('DoH 加密上游预设（内置托管）'),
+			_('由 CampusGuard 直接托管 https-dns-proxy 双实例（127.0.0.1:5053 / 5054），并统一接管 53/853 防泄漏策略。'));
+		o.value('cn_dual', _('阿里 223.5.5.5 + 腾讯 1.12.12.12 双活（国内推荐）'));
+		o.value('ali_only', _('仅阿里 DoH (https://223.5.5.5/dns-query)'));
+		o.value('tencent_only', _('仅腾讯 DoH (https://1.12.12.12/dns-query)'));
+		o.value('cf_google', _('Cloudflare 1.1.1.1 + Google 8.8.8.8（海外/教育网）'));
+		o.value('custom', _('自定义主/备 DoH 服务器'));
+		o.default = 'cn_dual';
+		o.depends('dns_upstream_mode', 'doh');
+
+		o = s.taboption('proto', form.Value, 'doh_primary_url', _('主 DoH 解析地址（监听 5053）'));
+		o.default = 'https://223.5.5.5/dns-query';
+		o.placeholder = 'https://223.5.5.5/dns-query';
+		o.depends({ dns_upstream_mode: 'doh', doh_preset: 'custom' });
+
+		o = s.taboption('proto', form.Value, 'doh_primary_bootstrap', _('主 DoH Bootstrap DNS'));
+		o.default = '223.5.5.5,223.6.6.6';
+		o.placeholder = '223.5.5.5,223.6.6.6';
+		o.depends({ dns_upstream_mode: 'doh', doh_preset: 'custom' });
+
+		o = s.taboption('proto', form.Value, 'doh_secondary_url', _('备 DoH 解析地址（监听 5054，留空则仅启用单实例）'));
+		o.default = 'https://1.12.12.12/dns-query';
+		o.placeholder = 'https://1.12.12.12/dns-query';
+		o.depends({ dns_upstream_mode: 'doh', doh_preset: 'custom' });
+
+		o = s.taboption('proto', form.Value, 'doh_secondary_bootstrap', _('备 DoH Bootstrap DNS'));
+		o.default = '119.29.29.29,119.28.28.28';
+		o.placeholder = '119.29.29.29,119.28.28.28';
+		o.depends({ dns_upstream_mode: 'doh', doh_preset: 'custom' });
 
 		o = s.taboption('proto', form.Flag, 'dns_campus_passthrough', _('自动放行校园/认证域名走校内 DNS'),
 			_('自动读取 WAN DHCP 下发的校内 DNS 与搜索域，将 *.edu.cn 与认证域名直连校内解析。'));

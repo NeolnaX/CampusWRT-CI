@@ -372,8 +372,9 @@ cg_apply_nft_rules() {
 			echo "        iifname ${lan_in_expr} udp dport 53 redirect to :53"
 		fi
 		if [ "$dns_block_tcp53" = "1" ]; then
-			# Intercept external TCP/53 & DoT/853 so input_guard sends TCP RST
-			echo "        iifname ${lan_in_expr} tcp dport { 53, 853 } redirect to :53"
+			# Intercept external TCP/53 (all LAN) & DoT/853 (unless client exempted in httpdns_bypass_ips)
+			echo "        iifname ${lan_in_expr} tcp dport 53 redirect to :53"
+			echo "        iifname ${lan_in_expr} ip saddr != @httpdns_bypass_ips tcp dport 853 redirect to :53"
 		fi
 		if [ "$ntp_hijack" = "1" ]; then
 			echo "        iifname ${lan_in_expr} udp dport 123 redirect to :123"
@@ -415,7 +416,9 @@ cg_apply_nft_rules() {
 			echo "        iifname ${lan_in_expr} meta l4proto udp ip daddr @dpi_drop_udp_ips counter drop comment \"cg_dpi_udp\""
 		fi
 		if [ "$dns_block_tcp53" = "1" ]; then
-			echo "        iifname ${lan_in_expr} tcp dport { 53, 853 } counter reject with tcp reset comment \"cg_dns_tcp\""
+			echo "        iifname ${lan_in_expr} tcp dport 53 counter reject with tcp reset comment \"cg_dns_tcp\""
+			echo "        iifname ${lan_in_expr} ip saddr != @httpdns_bypass_ips tcp dport 853 counter reject with tcp reset comment \"cg_dns_tcp\""
+			echo "        iifname ${lan_in_expr} ip saddr != @httpdns_bypass_ips udp dport 853 counter reject comment \"cg_dns_tcp\""
 		fi
 		if [ "$block_httpdns" = "1" ]; then
 			# Reject LAN direct-IP HttpDNS / public DoH endpoints immediately so apps fall back to router dnsmasq (router OUTPUT https-dns-proxy is unaffected)

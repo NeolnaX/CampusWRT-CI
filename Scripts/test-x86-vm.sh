@@ -61,6 +61,9 @@ cleanup() {
 	for p in "$QEMU_PID" "$DNSMASQ1_PID" "$DNSMASQ2_PID" "$HTTP1_PID" "$HTTP2_PID" "$HTTP_INET_PID" "$PORTAL_MOCK_PID" "$TCPDUMP1_PID" "$TCPDUMP2_PID"; do
 		[ -n "$p" ] && kill -9 "$p" 2>/dev/null || true
 	done
+	iptables -D FORWARD -i br_cg_+ -j ACCEPT 2>/dev/null || true
+	iptables -D FORWARD -o br_cg_+ -j ACCEPT 2>/dev/null || true
+	iptables -D INPUT -i br_cg_+ -j ACCEPT 2>/dev/null || true
 	ip addr del 203.0.113.10/32 dev lo 2>/dev/null || true
 	ip netns del ns_cg_pc 2>/dev/null || true
 	ip netns del ns_cg_mb 2>/dev/null || true
@@ -81,6 +84,14 @@ VM_DISK="$WORK/vm-overlay.qcow2"
 qemu-img create -f qcow2 -b "$RAW_IMG" -F raw "$VM_DISK" >/dev/null
 
 echo "=== [2/6] Creating isolated 3-NIC virtual lab (LAN + WAN1 + WAN2 + PC/Mobile clients) ==="
+# Ensure host Docker br_netfilter / iptables FORWARD DROP policy on CI runners never drops test bridge frames
+sysctl -qw net.ipv4.ip_forward=1 2>/dev/null || true
+sysctl -qw net.bridge.bridge-nf-call-iptables=0 2>/dev/null || true
+sysctl -qw net.bridge.bridge-nf-call-ip6tables=0 2>/dev/null || true
+iptables -I FORWARD -i br_cg_+ -j ACCEPT 2>/dev/null || true
+iptables -I FORWARD -o br_cg_+ -j ACCEPT 2>/dev/null || true
+iptables -I INPUT -i br_cg_+ -j ACCEPT 2>/dev/null || true
+
 # Bridges
 for br in br_cg_lan br_cg_w1 br_cg_w2; do
 	ip link del "$br" 2>/dev/null || true
@@ -655,10 +666,10 @@ else
 	fail "ARM Single-WAN macvlan cg_wan_mb did not obtain DHCP IP (got: $MACVLAN_CHECK)"
 fi
 
-TOOLS_CHECK="$(vm_ssh 'for b in uarf-core sing-box https-dns-proxy mentohust minieap dogcom atclient campus-nk-pin pppoe-server pppoe-relay campusauth-ctl renewip nft tc tcpdump; do which $b >/dev/null 2>&1 && echo "OK:$b" || echo "MISS:$b"; done' | tr -d '\r')"
+TOOLS_CHECK="$(vm_ssh 'for b in uarf-core sing-box https-dns-proxy mentohust minieap dogcom atclient campus-nk-pin campus-srun-sign pppoe-server pppoe-relay campusauth-ctl renewip nft tc tcpdump; do which $b >/dev/null 2>&1 && echo "OK:$b" || echo "MISS:$b"; done' | tr -d '\r')"
 echo "$TOOLS_CHECK"
 if ! echo "$TOOLS_CHECK" | grep -q "MISS:"; then
-	pass "All bundled binaries verified present (uarf-core, sing-box, https-dns-proxy, mentohust, minieap, dogcom, atclient, campus-nk-pin, pppoe-server, pppoe-relay, campusauth-ctl, renewip, nft, tc, tcpdump)"
+	pass "All bundled binaries verified present (uarf-core, sing-box, https-dns-proxy, mentohust, minieap, dogcom, atclient, campus-nk-pin, campus-srun-sign, pppoe-server, pppoe-relay, campusauth-ctl, renewip, nft, tc, tcpdump)"
 else
 	fail "Some binaries missing: $(echo "$TOOLS_CHECK" | grep MISS: | tr '\n' ' ')"
 fi
@@ -672,25 +683,26 @@ if python3 - "$WORK/campusauth_status.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 inst = d["installed"]
-for k in ["mentohust", "minieap", "dogcom", "atclient", "campus_netkeeper", "pppoe_server"]:
+for k in ["mentohust", "minieap", "dogcom", "atclient", "campus_netkeeper", "campus_srun4k", "pppoe_server"]:
     assert inst[k] == 1, f"missing {k}"
 print("CAMPUSAUTH_UBUS_OK")
 PY
 then
-	pass "LuCI rpcd ubus backend (luci.campusauth) & all 6 native auth plugins reported installed"
+	pass "LuCI rpcd ubus backend (luci.campusauth) & all 7 native auth plugins (incl. Srun 4K signer) reported installed"
 else
 	fail "LuCI rpcd ubus backend (luci.campusauth) check failed"
 	cat "$WORK/campusauth_status.json" || true
 fi
 
-# 7.2 NetKeeper pppd 2.5+ plugin real dlopen() load + multi-province PIN generation
+# 7.2 NetKeeper pppd 2.5+ plugin real dlopen() load + multi-province PIN generation (incl. Hainan hex mode=2)
 NK_PIN_CQ="$(vm_ssh "campus-nk-pin chongqing 13800138000@cq 1700000000" | tr -d '\r')"
 NK_PIN_HB="$(vm_ssh "campus-nk-pin hubei 13800138000@hb 1700000000" | tr -d '\r')"
-echo "NetKeeper PINs: CQ=$NK_PIN_CQ | HB=$NK_PIN_HB"
-if echo "$NK_PIN_CQ" | grep -qE '^\\r\\n.{8}13800138000@cq$' && echo "$NK_PIN_HB" | grep -qE '^\\r\\n.{8}13800138000@hb$' && [ "$NK_PIN_CQ" != "$NK_PIN_HB" ]; then
-	pass "NetKeeper multi-province PIN algorithm verified (Chongqing & Hubei distinct valid PINs)"
+NK_PIN_HN="$(vm_ssh "campus-nk-pin hainan 13800138000@hn 1700000000" | tr -d '\r')"
+echo "NetKeeper PINs: CQ=$NK_PIN_CQ | HB=$NK_PIN_HB | HN=$NK_PIN_HN"
+if echo "$NK_PIN_CQ" | grep -qE '^\\r\\n.{8}13800138000@cq$' && echo "$NK_PIN_HB" | grep -qE '^\\r\\n.{8}13800138000@hb$' && echo "$NK_PIN_HN" | grep -qE '^\\r\\n[0-9a-f]{12}13800138000@hn$' && [ "$NK_PIN_CQ" != "$NK_PIN_HB" ]; then
+	pass "NetKeeper multi-province PIN algorithms verified (Chongqing, Hubei & Hainan hex mode=2)"
 else
-	fail "NetKeeper PIN output unexpected (CQ=$NK_PIN_CQ HB=$NK_PIN_HB)"
+	fail "NetKeeper PIN output unexpected (CQ=$NK_PIN_CQ HB=$NK_PIN_HB HN=$NK_PIN_HN)"
 fi
 
 NK_PPPD_OUT="$(vm_ssh 'pppd plugin campus_netkeeper.so nk_province chongqing nk_rawuser test@cq pty "true" nodetach logfd 1 dump dryrun 2>&1 || true' | tr -d '\r')"
@@ -749,6 +761,34 @@ class P(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif self.path.startswith("/cgi-bin/get_challenge"):
+            body = b'jQuery1124001({"challenge":"a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90","client_ip":"10.88.1.120","error":"ok"})'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path.startswith("/cgi-bin/srun_portal"):
+            import hashlib, hmac
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            tok = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+            u = qs.get("username", [""])[0]
+            pw = qs.get("password", [""])[0]
+            info = qs.get("info", [""])[0]
+            chk = qs.get("chksum", [""])[0]
+            ac = qs.get("ac_id", ["1"])[0]
+            ip = qs.get("ip", [""])[0]
+            exp_hmd5 = hmac.new(tok.encode(), b"SrunP@ss+1&2", hashlib.md5).hexdigest()
+            chk_raw = f"{tok}{u}{tok}{exp_hmd5}{tok}{ac}{tok}{ip}{tok}200{tok}1{tok}{info}"
+            exp_chk = hashlib.sha1(chk_raw.encode()).hexdigest()
+            ok = (u == "2026001@edu" and pw == "{MD5}" + exp_hmd5 and info.startswith("{SRBX1}") and chk == exp_chk)
+            with open(log_path, "a") as f:
+                f.write(f"SRUN4K:ok={ok}:u={u}:chk_match={chk == exp_chk}:info_prefix={info[:7]}\n")
+            body = b'jQuery1124001({"error":"ok","res":"ok","suc_msg":"login_ok"})' if ok else b'jQuery1124001({"error":"auth_err"})'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         else:
             self.send_response(404)
             self.end_headers()
@@ -780,9 +820,15 @@ python3 "$WORK/mock_portal.py" &
 PORTAL_MOCK_PID=$!
 sleep 1
 
-# Switch back to single_pc first so WAN1 route is clean for mock portal test
+# Switch back to single_pc first so WAN1 route is clean for mock portal test (and verify cg_wan_mb macvlan teardown!)
 vm_ssh "uci set campusguard.main.mode='single_pc'; uci commit campusguard; /etc/init.d/campusguard reload" >/dev/null 2>&1
 sleep 4
+MACVLAN_GONE="$(vm_ssh "ip link show cg_wan_mb >/dev/null 2>&1 && echo STILL_UP || echo CLEANED" | tr -d '\r')"
+if [ "$MACVLAN_GONE" = "CLEANED" ]; then
+	pass "Managed macvlan (cg_wan_mb) torn down cleanly on switch back to single_pc"
+else
+	fail "Managed macvlan (cg_wan_mb) leaked after switching back to single_pc"
+fi
 
 # Test ESurfing Hubei FeiYoung (!^Mswx0) live WISPr 302 -> XML -> POST login
 vm_ssh "
@@ -816,6 +862,26 @@ if [ "$WL_OK" -eq 1 ] && grep -q 'DRCOM:/drcom_login?u=stu2026&p=pass999&ip=10.8
 	pass "WebLogin pluggable engine live template rendering ({{USER}}/{{PASS}}/{{WAN_IP}}) & HTTP auth verified"
 else
 	fail "WebLogin live test failed"
+	cat "$WORK/portal_hits.log" 2>/dev/null || true
+	vm_ssh "campusauth-ctl log weblogin" | tr -d '\r' || true
+fi
+
+# 7.4b Test Srun 4K ({SRBX1} + HMAC-MD5 + SHA1 chksum + special-char URL-encoding) live against mock Srun 4K Portal
+vm_ssh "
+uci set campusauth.weblogin.preset='srun4k'
+uci set campusauth.weblogin.username='2026001@edu'
+uci set campusauth.weblogin.password='SrunP@ss+1&2'
+uci set campusauth.weblogin.login_url='http://203.0.113.10:8088'
+uci set campusauth.weblogin.srun_ac_id='1'
+uci set campusauth.weblogin.check_url='http://203.0.113.10:8088/probe'
+uci commit campusauth
+campusauth-ctl test-weblogin
+" >/dev/null 2>&1 && SRUN_OK=1 || SRUN_OK=0
+
+if [ "$SRUN_OK" -eq 1 ] && grep -q 'SRUN4K:ok=True:u=2026001@edu:chk_match=True:info_prefix={SRBX1}' "$WORK/portal_hits.log" 2>/dev/null; then
+	pass "Srun 4K ({SRBX1} xEncode + custom Base64 + HMAC-MD5 + SHA1 chksum) live encrypted login verified"
+else
+	fail "Srun 4K live encrypted login test failed"
 	cat "$WORK/portal_hits.log" 2>/dev/null || true
 	vm_ssh "campusauth-ctl log weblogin" | tr -d '\r' || true
 fi

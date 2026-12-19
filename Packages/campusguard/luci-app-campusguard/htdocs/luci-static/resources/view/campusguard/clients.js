@@ -91,6 +91,7 @@ return view.extend({
 						E('td', { 'class': 'td' }, [
 							E('button', { 'class': 'cbi-button cbi-button-action', 'style': 'margin-right:4px', 'click': function() { quickAssign(c, 'pc', null); } }, _('走PC口')),
 							E('button', { 'class': 'cbi-button cbi-button-action', 'style': 'margin-right:4px', 'click': function() { quickAssign(c, 'mobile', null); } }, _('走手机口')),
+							E('button', { 'class': 'cbi-button cbi-button-reset', 'style': 'margin-right:4px', 'click': function() { quickAssign(c, 'auto', false); } }, _('恢复自动/解禁')),
 							E('button', { 'class': 'cbi-button cbi-button-negative', 'click': function() { quickAssign(c, null, true); } }, _('一键禁网'))
 						])
 					]));

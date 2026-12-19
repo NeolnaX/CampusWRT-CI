@@ -126,7 +126,7 @@ static const nk_profile_t nk_profiles[] = {
 	{ "ningxia",           "n_x@xiaoyuanwang",                  '\n', 0 },
 	{ "xinjiang",          "xinjiang@0724",                     '\n', 0 },
 	{ "qinghai",           "shd@xiaoyuan0002",                  '\n', 0 },
-	{ "hainan",            "hainanxinli001",                    '\n', 0 },
+	{ "hainan",            "hainanxinli001",                    '\n', 2 },
 	{ NULL, NULL, 0, 0 }
 };
 
@@ -140,7 +140,7 @@ static const nk_profile_t *nk_find_profile(const char *name) {
 }
 
 static void nk_generate_pin(const char *raw_user, const char *radius, char prefix1,
-                            time_t ts, char *out, size_t out_sz) {
+                            int mode, time_t ts, char *out, size_t out_sz) {
 	uint8_t temp[32] = {0};
 	uint8_t time_byte[4];
 	uint8_t before_md5[256] = {0};
@@ -181,6 +181,17 @@ static void nk_generate_pin(const char *raw_user, const char *radius, char prefi
 			temp[i] * 128 + temp[4 + i] * 64 + temp[8 + i] * 32 +
 			temp[12 + i] * 16 + temp[16 + i] * 8 + temp[20 + i] * 4 +
 			temp[24 + i] * 2 + temp[28 + i]);
+	}
+
+	if (mode == 2) {
+		/* Hainan sxplugin hex PIN format: \r\n + 8-hex(time_hash) + 4-hex(md5[0..1]) + raw_user */
+		if (out_sz < 16 + strlen(raw_user)) return;
+		snprintf(out, out_sz, "\r%c%02x%02x%02x%02x%02x%02x%s",
+			prefix1,
+			time_hash[0], time_hash[1], time_hash[2], time_hash[3],
+			after_md5[0], after_md5[1],
+			raw_user);
+		return;
 	}
 
 	temp[1] = (uint8_t)((time_hash[0] & 3) << 4);
@@ -225,6 +236,7 @@ int main(int argc, char **argv) {
 
 	const char *radius = NULL;
 	char prefix1 = '\n';
+	int mode = 0;
 	if (strncmp(prov, "custom:", 7) == 0) {
 		radius = prov + 7;
 	} else {
@@ -235,10 +247,11 @@ int main(int argc, char **argv) {
 		}
 		radius = p->radius;
 		prefix1 = p->prefix1;
+		mode = p->mode;
 	}
 
 	char pin[256] = {0};
-	nk_generate_pin(uname, radius, prefix1, ts, pin, sizeof(pin));
+	nk_generate_pin(uname, radius, prefix1, mode, ts, pin, sizeof(pin));
 	/* Print both escaped representation and raw length for clean verification */
 	for (size_t i = 0; pin[i] != '\0'; i++) {
 		unsigned char c = (unsigned char)pin[i];
@@ -266,6 +279,7 @@ static char opt_province[64] = "chongqing";
 static char opt_radius[128] = "";
 static char opt_prefix[8] = "";
 static char opt_rawuser[MAXNAMELEN] = "";
+static char opt_passfile[256] = "";
 
 static struct option nk_options[] = {
 	{ "nk_province", o_string, opt_province, "NetKeeper province preset",
@@ -276,6 +290,8 @@ static struct option nk_options[] = {
 	  OPT_STATIC, NULL, sizeof(opt_prefix) - 1, 0, NULL, 0, 0 },
 	{ "nk_rawuser", o_string, opt_rawuser, "Original unencrypted NetKeeper username",
 	  OPT_STATIC, NULL, sizeof(opt_rawuser) - 1, 0, NULL, 0, 0 },
+	{ "nk_passfile", o_string, opt_passfile, "Path to 0600 NetKeeper password file",
+	  OPT_STATIC, NULL, sizeof(opt_passfile) - 1, 0, NULL, 0, 0 },
 	{ NULL, 0, NULL, NULL, 0, NULL, 0, 0, NULL, 0, 0 }
 };
 
@@ -283,16 +299,33 @@ static int nk_check(void) {
 	return 1;
 }
 
-static int nk_passwd_cb(char *u, char *p) {
+static void nk_load_passfile(void) {
+	if (opt_passfile[0] == '\0') return;
+	FILE *fp = fopen(opt_passfile, "r");
+	if (!fp) return;
+	char buf[MAXSECRETLEN] = {0};
+	if (fgets(buf, sizeof(buf), fp)) {
+		size_t n = strcspn(buf, "\r\n");
+		buf[n] = '\0';
+		strncpy(passwd, buf, MAXSECRETLEN - 1);
+		passwd[MAXSECRETLEN - 1] = '\0';
+	}
+	fclose(fp);
+}
+
+static void nk_fill_credentials(char *u, char *p, const char *proto_tag) {
+	nk_load_passfile();
 	const char *base_user = (opt_rawuser[0] != '\0') ? opt_rawuser : (u && u[0] ? u : user);
 	const char *radius = opt_radius;
 	char prefix1 = '\n';
+	int mode = 0;
 
 	if (!radius[0]) {
 		const nk_profile_t *prof = nk_find_profile(opt_province);
 		if (prof) {
 			radius = prof->radius;
 			prefix1 = prof->prefix1;
+			mode = prof->mode;
 		} else {
 			radius = "cqxinliradius002";
 		}
@@ -301,7 +334,7 @@ static int nk_passwd_cb(char *u, char *p) {
 		prefix1 = opt_prefix[0];
 
 	char pin[MAXNAMELEN] = {0};
-	nk_generate_pin(base_user, radius, prefix1, time(NULL), pin, sizeof(pin));
+	nk_generate_pin(base_user, radius, prefix1, mode, time(NULL), pin, sizeof(pin));
 
 	if (u) {
 		strncpy(u, pin, MAXNAMELEN - 1);
@@ -310,20 +343,32 @@ static int nk_passwd_cb(char *u, char *p) {
 	strncpy(user, pin, MAXNAMELEN - 1);
 	user[MAXNAMELEN - 1] = '\0';
 
-	if (p && p[0] == '\0' && passwd[0] != '\0') {
+	if (p && passwd[0] != '\0') {
 		strncpy(p, passwd, MAXSECRETLEN - 1);
 		p[MAXSECRETLEN - 1] = '\0';
 	}
 
-	info("campus_netkeeper: generated PIN for province=%s (len=%zu)", opt_province, strlen(pin));
+	info("campus_netkeeper: generated %s PIN for province=%s (len=%zu)", proto_tag, opt_province, strlen(pin));
+}
+
+/* pppd PAP hook contract: return 1 on success */
+static int nk_pap_passwd_cb(char *u, char *p) {
+	nk_fill_credentials(u, p, "PAP");
 	return 1;
 }
 
+/* pppd CHAP hook contract (pppd 2.5+ chap.h): return 0 on success */
+static int nk_chap_passwd_cb(char *u, char *p) {
+	nk_fill_credentials(u, p, "CHAP");
+	return 0;
+}
+
 void plugin_init(void) {
-	info("campus_netkeeper: initializing pppd %s multi-province NetKeeper plugin", pppd_version);
+	info("campus_netkeeper: initializing pppd %s multi-province NetKeeper plugin (PAP+CHAP)", pppd_version);
 	ppp_add_options(nk_options);
 	pap_check_hook = nk_check;
 	chap_check_hook = nk_check;
-	pap_passwd_hook = nk_passwd_cb;
+	pap_passwd_hook = nk_pap_passwd_cb;
+	chap_passwd_hook = nk_chap_passwd_cb;
 }
 #endif

@@ -59,9 +59,10 @@ return view.extend({
 				st.sysctl_tcp_timestamps, st.sysctl_tcp_ecn, st.sysctl_syn_retries, st.sysctl_port_range || '-', st.sysctl_cc || '-') ],
 			[ _('DHCP 指纹'), 'VendorID="%s" | Hostname="%s" | Opt55="%s"'.format(
 				st.dhcp_vendorid || '-', st.dhcp_hostname || '-', st.dhcp_reqopts || '-') ],
-			[ _('DNS / NTP / ICMP 防护'), '埋点屏蔽=%s | filter_aaaa=%s | filter_https=%s | 本机NTP=%s | 低TTL Ping阻断=%s'.format(
-				st.dns_blocklist ? 'ON' : 'OFF', st.dns_filter_aaaa ? 'ON' : 'OFF', st.dns_filter_https ? 'ON' : 'OFF',
-				st.ntp_server ? 'ON' : 'OFF', st.icmp_drop_low_ttl ? 'ON' : 'OFF') ],
+			[ _('DNS / NTP / 协议防护'), '埋点=%s | PCDN屏蔽=%s | STUN阻断=%s | AAAA过滤=%s | 本机NTP=%s | 低TTL Ping阻断=%s'.format(
+				st.dns_blocklist ? 'ON' : 'OFF', st.block_pcdn ? 'ON' : 'OFF', st.block_stun ? 'ON' : 'OFF',
+				st.dns_filter_aaaa ? 'ON' : 'OFF', st.ntp_server ? 'ON' : 'OFF', st.icmp_drop_low_ttl ? 'ON' : 'OFF') ],
+			[ _('IPv6 策略'), st.ipv6_guard ? '严格阻断 LAN IPv6' : (st.ipv6_nat66 ? '教育网 IPv6 NAT66 单终端伪装 + HopLimit 归一化' : '放行 IPv6 + HopLimit/DSCP 归一化') ],
 			[ _('智能业务分流 (nftset)'), '状态=%s | 游戏直通=%s IP | PC归口=%s | 手机归口=%s | 探测阻断=%s'.format(
 				st.dpi_split ? 'ON' : 'OFF', st.dpi_game_ips || 0, st.dpi_pc_ips || 0, st.dpi_mb_ips || 0, st.dpi_drop_ips || 0) ],
 			[ _('双终端策略路由'), 'WAN1(%s/%s) table1000=%s | WAN2(%s/%s) table1001=%s'.format(

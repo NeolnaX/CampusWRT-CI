@@ -10,7 +10,7 @@ shift 2>/dev/null || true
 
 apply_netkeeper() {
 	config_load campusauth
-	local enabled iface province custom_radius custom_prefix username password auth_proto wait_8021x
+	local enabled iface province custom_radius custom_prefix username password auth_proto wait_8021x orig_proto cur_proto
 	config_get_bool enabled netkeeper enabled 0
 	config_get iface netkeeper iface "wan"
 	config_get province netkeeper province "chongqing"
@@ -20,8 +20,15 @@ apply_netkeeper() {
 	config_get password netkeeper password ""
 	config_get auth_proto netkeeper auth_proto "auto"
 	config_get_bool wait_8021x netkeeper wait_8021x 0
+	config_get orig_proto netkeeper orig_proto ""
+
+	cur_proto="$(uci -q get "network.${iface}.proto" || echo dhcp)"
 
 	if [ "$enabled" = "1" ]; then
+		if [ -n "$cur_proto" ] && [ "$cur_proto" != "netkeeper" ]; then
+			uci set "campusauth.netkeeper.orig_proto=${cur_proto}"
+			uci commit campusauth
+		fi
 		uci set "network.${iface}.proto=netkeeper"
 		uci set "network.${iface}.username=${username}"
 		uci set "network.${iface}.password=${password}"
@@ -41,6 +48,18 @@ apply_netkeeper() {
 		uci commit network
 		ifup "$iface" >/dev/null 2>&1 &
 		echo '{"ok":true,"proto":"netkeeper"}'
+	elif [ "$cur_proto" = "netkeeper" ]; then
+		local restore_proto="${orig_proto:-dhcp}"
+		[ "$restore_proto" = "netkeeper" ] && restore_proto="dhcp"
+		uci set "network.${iface}.proto=${restore_proto}"
+		uci -q delete "network.${iface}.nk_province" || true
+		uci -q delete "network.${iface}.nk_radius" || true
+		uci -q delete "network.${iface}.nk_prefix" || true
+		uci -q delete "network.${iface}.auth_proto" || true
+		uci -q delete "network.${iface}.wait_8021x" || true
+		uci commit network
+		ifup "$iface" >/dev/null 2>&1 &
+		printf '{"ok":true,"proto":"%s"}\n' "$restore_proto"
 	else
 		echo '{"ok":true,"proto":"unchanged"}'
 	fi
@@ -60,12 +79,13 @@ status_json() {
 	[ -f /tmp/campusauth/portalrelay.state ] && pr=1
 	[ "$(uci -q get network.wan.proto)" = "netkeeper" ] && nk=1
 
-	local has_mh=0 has_me=0 has_dr=0 has_at=0 has_nk=0 has_pppoesrv=0 has_pppoerel=0
+	local has_mh=0 has_me=0 has_dr=0 has_at=0 has_nk=0 has_srun=0 has_pppoesrv=0 has_pppoerel=0
 	command -v mentohust >/dev/null 2>&1 && has_mh=1
 	command -v minieap >/dev/null 2>&1 && has_me=1
 	command -v dogcom >/dev/null 2>&1 && has_dr=1
 	command -v atclient >/dev/null 2>&1 && has_at=1
 	command -v campus-nk-pin >/dev/null 2>&1 && [ -n "$(ls /usr/lib/pppd/*/campus_netkeeper.so 2>/dev/null)" ] && has_nk=1
+	command -v campus-srun-sign >/dev/null 2>&1 && has_srun=1
 	command -v pppoe-server >/dev/null 2>&1 && has_pppoesrv=1
 	command -v pppoe-relay >/dev/null 2>&1 && has_pppoerel=1
 
@@ -97,6 +117,7 @@ status_json() {
     "dogcom": ${has_dr},
     "atclient": ${has_at},
     "campus_netkeeper": ${has_nk},
+    "campus_srun4k": ${has_srun},
     "pppoe_server": ${has_pppoesrv},
     "pppoe_relay": ${has_pppoerel}
   }

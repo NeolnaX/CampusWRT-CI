@@ -39,7 +39,8 @@ CONFIG_PACKAGE_kmod-ipt-conntrack-extra=y
 CONFIG_PACKAGE_campusguard=y
 CONFIG_PACKAGE_luci-app-campusguard=y
 CONFIG_PACKAGE_uarf=y
-CONFIG_PACKAGE_luci-app-uarf=y
+# luci-app-uarf is intentionally omitted because CampusGuard orchestrates uarf-core directly
+CONFIG_PACKAGE_luci-app-uarf=n
 
 # === DNS / DoH / DHCP ===
 CONFIG_PACKAGE_dnsmasq=n

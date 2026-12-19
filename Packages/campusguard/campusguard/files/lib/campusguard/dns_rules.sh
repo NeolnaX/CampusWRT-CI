@@ -18,6 +18,9 @@ cg_apply_dns_rules() {
 	local wan_iface="${7:-wan}"
 	local dns_upstream_mode="${8:-doh}"
 	local block_httpdns="${9:-1}"
+	local block_pcdn="${10:-1}"
+	local ipv6_guard="${11:-1}"
+	local ipv6_nat66="${12:-0}"
 	local changed_dhcp=0
 	local changed_sys=0
 
@@ -28,10 +31,19 @@ cg_apply_dns_rules() {
 		changed_dhcp=1
 	fi
 
+	# Export DHCP Option 55 (DNSMASQ_REQUESTED_OPTIONS) to hotplug classifier for Apple Private Wi-Fi detection
+	if [ "$(uci -q get dhcp.@dnsmasq[0].extra_dhcp_script_vars)" != "1" ]; then
+		uci -q set dhcp.@dnsmasq[0].extra_dhcp_script_vars='1' || true
+	fi
+
+	local eff_filter_aaaa="$filter_aaaa"
+	if [ "$ipv6_guard" = "0" ] && [ "$ipv6_nat66" = "1" ]; then
+		eff_filter_aaaa="0"
+	fi
 	local cur_aaaa cur_https
 	cur_aaaa="$(uci -q get dhcp.@dnsmasq[0].filter_aaaa)"
-	if [ "$cur_aaaa" != "$filter_aaaa" ]; then
-		uci set "dhcp.@dnsmasq[0].filter_aaaa=${filter_aaaa}"
+	if [ "$cur_aaaa" != "$eff_filter_aaaa" ]; then
+		uci set "dhcp.@dnsmasq[0].filter_aaaa=${eff_filter_aaaa}"
 		changed_dhcp=1
 	fi
 	cur_https="$(uci -q get dhcp.@dnsmasq[0].filter_https)"
@@ -63,15 +75,26 @@ cg_apply_dns_rules() {
 		fi
 	fi
 
-	if [ "$telemetry" = "1" ] || [ "$block_httpdns" = "1" ] || [ "$dpi_split" = "1" ] || { [ "$dns_upstream_mode" = "doh" ] && [ "$campus_dns_pass" = "1" ]; }; then
+	if [ "$telemetry" = "1" ] || [ "$block_httpdns" = "1" ] || [ "$block_pcdn" = "1" ] || [ "$dpi_split" = "1" ] || { [ "$dns_upstream_mode" = "doh" ] && [ "$campus_dns_pass" = "1" ]; }; then
 		local tmpf="/tmp/campusguard-dns.tmp"
 		: > "$tmpf"
 		if [ "$telemetry" = "1" ]; then
 			cat >> "$tmpf" <<'EOF'
 # CampusGuard anti-telemetry & sharing-probe blocklist
 address=/android.bugly.qq.com/0.0.0.0
+address=/ios.bugly.qq.com/0.0.0.0
+address=/rqd.uu.qq.com/0.0.0.0
+address=/otheve.beacon.qq.com/0.0.0.0
+address=/astrategy.beacon.qq.com/0.0.0.0
+address=/h.trace.qq.com/0.0.0.0
+address=/tpstelemetry.tencent.com/0.0.0.0
 address=/mobilelog.upqzfile.com/0.0.0.0
 address=/dig.bdurl.net/0.0.0.0
+address=/hmma.baidu.com/0.0.0.0
+address=/log.snssdk.com/0.0.0.0
+address=/mon.snssdk.com/0.0.0.0
+address=/data.mistat.xiaomi.com/0.0.0.0
+address=/metrics.data.hicloud.com/0.0.0.0
 address=/opaddin.example/0.0.0.0
 address=/btrace.qq.com/0.0.0.1
 address=/rs1.qq.com/0.0.0.1
@@ -139,6 +162,23 @@ address=/httpdns.platform.dbankcloud.com/
 address=/httpdns.push.oppomobile.com/
 address=/httpdns.ocloud.oppomobile.com/
 address=/httpdns.vivo.com.cn/
+EOF
+		fi
+
+		if [ "$block_pcdn" = "1" ]; then
+			cat >> "$tmpf" <<'EOF'
+# CampusGuard background PCDN / P2P upload tracker guard (prevents abnormal high-concurrency UDP bans)
+address=/szbdyd.com/
+address=/xycdn.com/
+address=/onethingpcs.com/
+address=/mcdn.bilivideo.cn/
+address=/pcdn.bilivideo.cn/
+address=/p2p.bilivideo.com/
+address=/p2p.qq.com/
+address=/p2p.huya.com/
+address=/pcdn.xmcdn.com/
+address=/stun.hitv.com/
+address=/p2p.baidubce.com/
 EOF
 		fi
 

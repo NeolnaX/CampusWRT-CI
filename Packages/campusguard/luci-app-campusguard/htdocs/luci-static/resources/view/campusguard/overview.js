@@ -21,38 +21,50 @@ return view.extend({
 		m = new form.Map('campusguard', _('CampusGuard 校园网防检测中心'),
 			_('跨架构（x86_64 虚拟机 / ARM 路由器）原生防检测编排引擎，集成 UARF (NeolnaX/ua2f-rs) Rust 多核 NFQUEUE + Aya eBPF TCX、DPI 抗检测、DHCP 指纹伪装、双终端分流与协议防泄漏。'));
 
-		s = m.section(form.NamedSection, 'main', 'main', _('运行状态'));
-		s.anonymous = true;
-		s.render = L.bind(function(view, section_id) {
-			return E('div', { 'class': 'cbi-section' }, [
-				E('div', { 'class': 'table' }, [
-					E('div', { 'class': 'tr' }, [
-						E('div', { 'class': 'td left' }, _('平台与内核')),
-						E('div', { 'class': 'td left' }, '%s / Linux %s (CC: %s)'.format(st.arch || '-', st.kernel || '-', st.sysctl_cc || '-'))
-					]),
-					E('div', { 'class': 'tr' }, [
-						E('div', { 'class': 'td left' }, _('核心引擎 (UARF)')),
-						E('div', { 'class': 'td left' },
-							'uarf-core: %s (NFQ=%s) | eBPF JIT: %s | Aya TCX: %s | nftables: %s'.format(
-								st.uarf_running ? '运行中' : '未运行',
-								st.nfq_bound || 0,
-								st.ebpf_jit ? '已开启' : '未开启',
-								st.ebpf_tc_active ? '已挂载' : '未挂载',
-								st.nft_campusguard ? '已生效' : '未加载'
-							))
-					]),
-					E('div', { 'class': 'tr' }, [
-						E('div', { 'class': 'td left' }, _('WAN / DHCP 指纹')),
-						E('div', { 'class': 'td left' },
-							'PC WAN: %s (%s) | Mobile WAN: %s (%s) | VendorID: %s'.format(
-								st.wan_pc_dev || 'none', st.wan_pc_ip || '-',
-								st.wan_mb_dev || 'none', st.wan_mb_ip || '-',
-								st.dhcp_vendorid || 'none'
-							))
-					])
+		var renderStatusBox = function(cur) {
+			return E('div', { 'class': 'table' }, [
+				E('div', { 'class': 'tr' }, [
+					E('div', { 'class': 'td left' }, _('平台与内核')),
+					E('div', { 'class': 'td left' }, '%s / Linux %s (CC: %s)'.format(cur.arch || '-', cur.kernel || '-', cur.sysctl_cc || '-'))
+				]),
+				E('div', { 'class': 'tr' }, [
+					E('div', { 'class': 'td left' }, _('核心引擎 (UARF)')),
+					E('div', { 'class': 'td left' },
+						'uarf-core: %s (NFQ=%s) | eBPF JIT: %s | Aya TCX: %s | nftables: %s'.format(
+							cur.uarf_running ? '运行中' : '未运行',
+							cur.nfq_bound || 0,
+							cur.ebpf_jit ? '已开启' : '未开启',
+							cur.ebpf_tc_active ? '已挂载' : '未挂载',
+							cur.nft_campusguard ? '已生效' : '未加载'
+						))
+				]),
+				E('div', { 'class': 'tr' }, [
+					E('div', { 'class': 'td left' }, _('WAN / DHCP 指纹')),
+					E('div', { 'class': 'td left' },
+						'PC WAN: %s (%s) | Mobile WAN: %s (%s) | VendorID: %s'.format(
+							cur.wan_pc_dev || 'none', cur.wan_pc_ip || '-',
+							cur.wan_mb_dev || 'none', cur.wan_mb_ip || '-',
+							cur.dhcp_vendorid || 'none'
+						))
 				])
 			]);
-		}, s, this);
+		};
+
+		var statusHost = E('div', { 'class': 'cbi-section', 'id': 'cg-overview-status' }, [
+			renderStatusBox(st || {})
+		]);
+		poll.add(function() {
+			return callStatus().then(function(cur) {
+				statusHost.innerHTML = '';
+				statusHost.appendChild(renderStatusBox(cur || {}));
+			}).catch(function() {});
+		}, 5);
+
+		s = m.section(form.NamedSection, 'main', 'main', _('运行状态'));
+		s.anonymous = true;
+		s.render = function() {
+			return statusHost;
+		};
 
 		s = m.section(form.NamedSection, 'main', 'main', _('核心策略'));
 		s.tab('general', _('防检测与 UA'));
@@ -105,9 +117,15 @@ return view.extend({
 		o.value('custom', _('自定义终端 UA 模板（等长原地替换）'));
 		o.value('f_fill', _('等长 \'F\' 零指纹填充（推荐防特征）'));
 
-		o = s.taboption('general', form.Value, 'uarf_queues', _('单模式 NFQUEUE 工作线程数'));
+		o = s.taboption('general', form.Value, 'uarf_queues', _('NFQUEUE 总工作线程数（双终端模式下按主/副口均分）'));
 		o.datatype = 'range(1,16)';
 		o.default = '4';
+
+		o = s.taboption('general', form.ListValue, 'nfq_fail_open', _('NFQUEUE 容错策略'),
+			_('控制 uarf-core 重载瞬间的队列行为：严格校园网可选“宁丢包不漏原始 UA”。'));
+		o.value('1', _('不断网优先（队列繁忙/重载时 bypass 放行，默认）'));
+		o.value('0', _('严格零泄漏（队列未就绪时丢弃明文包，绝不漏出原始 UA）'));
+		o.default = '1';
 
 		o = s.taboption('general', form.Value, 'pc_ua', _('PC 端伪装 User-Agent'));
 		o = s.taboption('general', form.Value, 'mb_ua', _('移动端伪装 User-Agent'));
@@ -129,7 +147,7 @@ return view.extend({
 		o.default = '80,443';
 
 		o = s.taboption('general', form.ListValue, 'flow_offload_mode', _('硬件加速 / Flow Offloading 兼容模式'),
-			_('MT798x PPE 与高通开源 qca_ppe 均通过标准 nftables flowtable 控制。“智能选择性硬件卸载”仅放行已通过 UARF 验真的非 HTTP 大流量与游戏 CDN，同时保留 PPE switchdev 与硬件 SQM；若硬件不支持 flags offload 将自动降级为软件卸载。'));
+			_('“智能选择性硬件/软件卸载”仅放行已通过 UARF 验真的非 HTTP 大流量与游戏 CDN，并自动将软件栈出口 TTL 对齐至 127/63 以消除同源 IP 的 TTL 差值。若学校严查固定 TTL=128 与全包 IPID=0，请保持默认的“严格防检测”。'));
 		o.value('strict', _('严格防检测（关闭全局流卸载，全量走 eBPF/nftables，最稳妥）'));
 		o.value('selective_hw', _('智能选择性硬件卸载（兼容 MTK PPE 与高通 qca_ppe，仅加速非 HTTP 大流量/游戏）'));
 		o.value('selective_sw', _('智能选择性软件卸载（适用于 X86 / Rockchip 等无 PPE 平台）'));
@@ -183,6 +201,19 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.taboption('protocol', form.Flag, 'ipv6_guard', _('阻断 LAN IPv6 转发防多终端泄漏'));
+		o.rmempty = false;
+
+		o = s.taboption('protocol', form.Flag, 'ipv6_nat66', _('教育网原生 IPv6 单终端 NAT66 伪装'),
+			_('关闭“阻断 LAN IPv6”后可选开启：将全宿舍 IPv6 流量统一伪装为路由器单终端 IPv6 地址出站，并自动统一 IPv6 Hop Limit (128/64)、归零 IPv6 DSCP 及放行 AAAA 解析。'));
+		o.rmempty = false;
+		o.depends('ipv6_guard', '0');
+
+		o = s.taboption('protocol', form.Flag, 'block_stun', _('阻断 WebRTC STUN (UDP 3478/5349/19302) 防内网穿透探测'),
+			_('防止网页或客户端通过 STUN 探测并上报局域网多私有 IP 与 NAT 端口映射拓扑。'));
+		o.rmempty = false;
+
+		o = s.taboption('protocol', form.Flag, 'block_pcdn', _('屏蔽后台 PCDN / P2P 偷跑上传域名'),
+			_('默认开启。拦截常见视频/直播客户端后台 PCDN 节点域名，防止产生数千条高并发 UDP 上传触发校园网异常流量封号。'));
 		o.rmempty = false;
 
 		o = s.taboption('protocol', form.Flag, 'icmp_drop_low_ttl', _('严格模式：丢弃 LAN 低 TTL (TTL<70) Ping 包'),

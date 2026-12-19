@@ -77,12 +77,13 @@ config esurfing 'esurfing'
 # 6. Pluggable Campus WebLogin (Open-Source Multi-Template + Custom Script)
 config weblogin 'weblogin'
 	option enabled '0'
-	# Preset: generic_get | generic_post | drcom_web | ruijie_eportal | srun | wispr | custom_script
+	# Preset: generic_get | generic_post | drcom_web | ruijie_eportal | srun4k | srun | wispr | custom_script
 	option preset 'generic_get'
 	option iface 'wan'
 	option username ''
 	option password ''
 	option login_url ''
+	option srun_ac_id '1'
 	option post_data ''
 	option user_agent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
 	option extra_headers ''

@@ -155,12 +155,13 @@ cg_setup_dual_wan_iface() {
 			target_dev="cg_wan_mb"
 			if [ "$(uci -q get network.cg_wan_mb_dev.type)" != "macvlan" ] || \
 			   [ "$(uci -q get network.cg_wan_mb_dev.ifname)" != "$wan_dev" ] || \
+			   [ "$(uci -q get network.cg_wan_mb_dev.mode)" != "private" ] || \
 			   [ "$(uci -q get network.cg_wan_mb_dev.macaddr)" != "$mb_mac" ]; then
 				uci set network.cg_wan_mb_dev=device
 				uci set network.cg_wan_mb_dev.type='macvlan'
 				uci set network.cg_wan_mb_dev.name='cg_wan_mb'
 				uci set "network.cg_wan_mb_dev.ifname=${wan_dev}"
-				uci set network.cg_wan_mb_dev.mode='vepa'
+				uci set network.cg_wan_mb_dev.mode='private'
 				uci set "network.cg_wan_mb_dev.macaddr=${mb_mac}"
 				changed=1
 			fi
@@ -170,17 +171,23 @@ cg_setup_dual_wan_iface() {
 		fi
 
 		# Preserve user-configured pppoe / netkeeper / static protocol on wan_mb
-		local cur_proto eff_proto
+		local cur_proto eff_proto was_new=0
 		cur_proto="$(uci -q get "network.${wan_mb_iface}.proto")"
+		[ -z "$cur_proto" ] && was_new=1
 		eff_proto="${cur_proto:-dhcp}"
 		if [ "$(uci -q get "network.${wan_mb_iface}.proto")" != "$eff_proto" ] || \
 		   [ "$(uci -q get "network.${wan_mb_iface}.device")" != "$target_dev" ] || \
+		   [ "$(uci -q get "network.${wan_mb_iface}.disabled")" = "1" ] || \
 		   [ "$(uci -q get "network.${wan_mb_iface}.metric")" != "20" ]; then
 			uci set "network.${wan_mb_iface}=interface"
 			uci set "network.${wan_mb_iface}.proto=${eff_proto}"
 			uci set "network.${wan_mb_iface}.device=${target_dev}"
 			uci set "network.${wan_mb_iface}.metric=20"
 			uci set "network.${wan_mb_iface}.peerdns=0"
+			uci -q delete "network.${wan_mb_iface}.disabled" || true
+			if [ "$was_new" -eq 1 ] || [ "$resolved_topo" = "macvlan" ]; then
+				uci set "network.${wan_mb_iface}.cg_managed=1"
+			fi
 			changed=1
 		fi
 	fi
@@ -195,6 +202,32 @@ cg_setup_dual_wan_iface() {
 	mkdir -p /tmp/campusguard
 	printf '%s\n' "$resolved_topo" > /tmp/campusguard/dual_topology
 	printf '%s\n' "${target_dev:-none}" > /tmp/campusguard/wan_mb_dev
+}
+
+cg_teardown_managed_dual_wan() {
+	local wan_mb_iface="${1:-wan_mb}"
+	local changed=0
+	local is_managed mb_dev
+	is_managed="$(uci -q get "network.${wan_mb_iface}.cg_managed" || echo 0)"
+	mb_dev="$(uci -q get "network.${wan_mb_iface}.device" || true)"
+
+	if [ "$is_managed" = "1" ] || [ "$mb_dev" = "cg_wan_mb" ]; then
+		if [ "$(uci -q get "network.${wan_mb_iface}.disabled")" != "1" ]; then
+			ifdown "$wan_mb_iface" >/dev/null 2>&1 || true
+			uci set "network.${wan_mb_iface}.disabled=1"
+			changed=1
+		fi
+	fi
+	if [ -n "$(uci -q get network.cg_wan_mb_dev)" ]; then
+		uci -q delete network.cg_wan_mb_dev || true
+		changed=1
+	fi
+	if [ "$changed" -eq 1 ]; then
+		uci commit network
+		/etc/init.d/network reload >/dev/null 2>&1 || true
+	fi
+	ip link del cg_wan_mb 2>/dev/null || true
+	rm -f /tmp/campusguard/dual_topology /tmp/campusguard/wan_mb_dev
 }
 
 cg_clear_policy_routes() {

@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: MIT
+# CampusWRT-CI Rockchip ARM64 (R2S / R4S / R5C / R5S / R6C / R6S) Cloud Build
+
+name: ROCKCHIP-ALL
+
+on:
+  # 自动编译：每天 04:00 (UTC+8) Auto-Clean 完成后自动触发
+  workflow_run:
+    workflows: ["Auto-Clean"]
+    types:
+      - completed
+  workflow_dispatch:
+    inputs:
+      PACKAGE:
+        description: 'Extra Kconfig lines (separated by \n)'
+        required: false
+        type: string
+      TEST:
+        description: 'Generate .config only (dry run)'
+        default: false
+        required: false
+        type: boolean
+
+permissions: write-all
+
+jobs:
+  rockchip:
+    name: ROCKCHIP
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    uses: ./.github/workflows/WRT-CORE.yml
+    with:
+      WRT_CONFIG: ROCKCHIP
+      WRT_THEME: vantage
+      WRT_NAME: CampusWRT
+      WRT_SSID: CampusWRT
+      WRT_WORD: 12345678
+      WRT_IP: 192.168.100.1
+      WRT_REPO: https://github.com/VIKINGYFY/immortalwrt.git
+      WRT_BRANCH: owrt
+      WRT_SOURCE: VIKINGYFY/immortalwrt
+      WRT_PACKAGE: ${{inputs.PACKAGE}}
+      WRT_TEST: ${{inputs.TEST || false}}

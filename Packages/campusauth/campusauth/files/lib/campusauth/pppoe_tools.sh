@@ -4,9 +4,28 @@
 
 . /lib/functions.sh
 . /lib/functions/network.sh
+. /lib/campusauth/common.sh
 
 MODE="${1:-server}"
-mkdir -p /tmp/campusauth /etc/ppp
+ca_init_runtime
+mkdir -p /etc/ppp
+
+ensure_ppp_in_lan_zone() {
+	local i=0 name devs
+	while name="$(uci -q get "firewall.@zone[$i].name")"; do
+		if [ "$name" = "lan" ]; then
+			devs="$(uci -q get "firewall.@zone[$i].device" || true)"
+			case " $devs " in
+				*" ppp+ "*) return 0 ;;
+			esac
+			uci add_list "firewall.@zone[$i].device=ppp+"
+			uci commit firewall
+			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			return 0
+		fi
+		i=$((i + 1))
+	done
+}
 
 sync_pppoe_server_conf() {
 	local dns1="$1" dns2="$2" user="$3" pass="$4"
@@ -61,6 +80,9 @@ case "$MODE" in
 		config_get pap_pass pppoe_srv pap_pass ""
 
 		sync_pppoe_server_conf "$dns1" "$dns2" "$pap_user" "$pap_pass"
+		ensure_ppp_in_lan_zone
+		[ -x /etc/init.d/campusguard ] && /etc/init.d/campusguard reload >/dev/null 2>&1 &
+		ca_start_log_trimmer "/tmp/campusauth/pppoe-server.log"
 		dev="$(resolve_ifname "$iface")"
 		set -- -F -I "$dev" -C "$ac_name" -L "$local_ip" -R "$remote_ip" -N "$max_sess" -O /etc/ppp/pppoe-server-options
 		[ -n "$svc_name" ] && set -- "$@" -S "$svc_name"

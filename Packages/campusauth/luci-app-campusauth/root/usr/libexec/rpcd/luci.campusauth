@@ -24,8 +24,12 @@ case "$1" in
 				/usr/bin/campusauth-ctl status
 				;;
 			log)
-				read -r input
+				input="$(cat)"
 				name="$(printf '%s' "$input" | jsonfilter -e '@.name' 2>/dev/null || echo weblogin)"
+				case "$name" in
+					mentohust1|mentohust2|minieap|drcom|atclient|esurfing|weblogin|weblogin2|portalrelay|watchdog|pppoe) ;;
+					*) name="weblogin" ;;
+				esac
 				txt="$(/usr/bin/campusauth-ctl log "$name" | json_escape)"
 				printf '{"name":"%s","log":"%s"}\n' "$name" "$txt"
 				;;
@@ -58,7 +62,7 @@ case "$1" in
 				fi
 				;;
 			portalrelay)
-				read -r input
+				input="$(cat)"
 				act="$(printf '%s' "$input" | jsonfilter -e '@.action' 2>/dev/null || echo stop)"
 				if [ "$act" = "start" ]; then
 					/usr/bin/campusauth-ctl portalrelay-start >/dev/null 2>&1
@@ -79,7 +83,7 @@ case "$1" in
 				echo '{"ok":true}'
 				;;
 			read_file)
-				read -r input
+				input="$(cat)"
 				tgt="$(printf '%s' "$input" | jsonfilter -e '@.target' 2>/dev/null || echo dogcom)"
 				path="$(resolve_allowed_file "$tgt")"
 				if [ -n "$path" ] && [ -f "$path" ]; then
@@ -90,13 +94,14 @@ case "$1" in
 				fi
 				;;
 			write_file)
-				read -r input
+				input="$(cat)"
 				tgt="$(printf '%s' "$input" | jsonfilter -e '@.target' 2>/dev/null || echo '')"
 				path="$(resolve_allowed_file "$tgt")"
 				if [ -n "$path" ]; then
 					mkdir -p "$(dirname "$path")"
 					printf '%s' "$input" | jsonfilter -e '@.content' > "$path" 2>/dev/null
-					[ "$tgt" = "weblogin" ] && chmod +x "$path"
+					[ "$tgt" = "dogcom" ] && chmod 600 "$path"
+					[ "$tgt" = "weblogin" ] && chmod 700 "$path"
 					echo '{"ok":true}'
 				else
 					echo '{"ok":false}'

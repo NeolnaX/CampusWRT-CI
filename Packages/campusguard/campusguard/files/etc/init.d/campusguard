@@ -70,7 +70,7 @@ cg_spawn_uarf_instance() {
 	local desync_ports="${14}"
 
 	procd_open_instance "$name"
-	procd_set_param command "$UARF_BIN" -q "$q_start" -n "$q_count" --ttl 0 --bypass-intranet
+	procd_set_param command "$UARF_BIN" -q "$q_start" -n "$q_count" --ttl 0 --bypass-intranet --preserve-mark-mask 0xf0000000
 	if [ "$ua_mode" != "f_fill" ] && [ -n "$ua_str" ]; then
 		procd_append_param command -f "$ua_str"
 	fi
@@ -109,7 +109,7 @@ start_service() {
 	local dscp_zero icmp_filter icmp_drop_low_ttl ua_enabled ua_mode uarf_queues pc_ua mb_ua
 	local desync_reorder desync_inject desync_inject_ttl desync_ports
 	local dns_hijack dns_block_tcp53 dns_block_httpdns dns_filter_aaaa dns_telemetry_block dns_upstream_mode dns_campus_passthrough ntp_hijack
-	local block_quic ipv6_guard dpi_split disable_flow_offload flow_offload_mode flow_offload_min_bytes dhcp_fp
+	local block_quic ipv6_guard ipv6_nat66 block_stun block_pcdn nfq_fail_open dpi_split disable_flow_offload flow_offload_mode flow_offload_min_bytes dhcp_fp
 	config_get_bool ttl_enabled main ttl_enabled 1
 	config_get ttl_value main ttl_value 128
 	config_get_bool tracert main tracert_passthrough 1
@@ -139,6 +139,10 @@ start_service() {
 	config_get_bool ntp_hijack main ntp_hijack 1
 	config_get_bool block_quic main block_quic 0
 	config_get_bool ipv6_guard main ipv6_guard 1
+	config_get_bool ipv6_nat66 main ipv6_nat66 0
+	config_get_bool block_stun main block_stun 0
+	config_get_bool block_pcdn main block_pcdn 1
+	config_get_bool nfq_fail_open main nfq_fail_open 1
 	config_get_bool dpi_split main dpi_split 1
 	config_get_bool disable_flow_offload main disable_flow_offload 1
 	config_get flow_offload_mode main flow_offload_mode ""
@@ -186,6 +190,7 @@ start_service() {
 		cg_refresh_policy_routes "$wan_pc_iface" "$wan_mb_iface" "$pc_table" "$mb_table" "$failover_policy"
 	else
 		cg_clear_policy_routes "$pc_table" "$mb_table"
+		cg_teardown_managed_dual_wan "$wan_mb_iface"
 		local eff_dhcp="$dhcp_fp"
 		[ "$mode" = "single_mb" ] && [ "$eff_dhcp" = "windows" ] && eff_dhcp="android"
 		cg_apply_dhcp_profile "$wan_pc_iface" "$eff_dhcp"
@@ -201,10 +206,13 @@ start_service() {
 		uarf_active=1
 	fi
 
-	local pc_q_spec mb_q_spec single_end pc_end mb_end
+	local pc_q_spec mb_q_spec single_end pc_end mb_end dual_q_cnt=2
 	if [ "$mode" = "dual_split" ]; then
-		pc_end=$((pc_q_start + 1))
-		mb_end=$((mb_q_start + 1))
+		dual_q_cnt=$(( uarf_queues / 2 ))
+		[ "$dual_q_cnt" -lt 2 ] && dual_q_cnt=2
+		[ $(( pc_q_start + dual_q_cnt )) -gt "$mb_q_start" ] && mb_q_start=$(( pc_q_start + dual_q_cnt ))
+		pc_end=$((pc_q_start + dual_q_cnt - 1))
+		mb_end=$((mb_q_start + dual_q_cnt - 1))
 		pc_q_spec="${pc_q_start}-${pc_end}"
 		mb_q_spec="${mb_q_start}-${mb_end}"
 	else
@@ -230,21 +238,21 @@ start_service() {
 		"$dns_hijack" "$dns_block_tcp53" "$ntp_hijack" "$block_quic" "$ipv6_guard" \
 		"$wan_pc_iface" "$wan_mb_iface" "$pc_ttl_thresh" "$ua_enabled" "$pc_q_spec" "$mb_q_spec" \
 		"$dhcp_classify" "$per_packet_l3" "$desync_inject" "$uarf_active" "$dpi_split" "$icmp_drop_low_ttl" "$desync_reorder" \
-		"$flow_offload_mode" "$flow_offload_min_bytes" "$dns_block_httpdns"
+		"$flow_offload_mode" "$flow_offload_min_bytes" "$dns_block_httpdns" "$ipv6_nat66" "$block_stun" "$nfq_fail_open"
 
 	# 5. DNS telemetry blocklist, AAAA/HTTPS filter, NTP server, campus DHCP DNS passthrough & nftset DPI split
-	cg_apply_dns_rules "$mode" "$dns_telemetry_block" "$dns_filter_aaaa" "$ntp_hijack" "$dpi_split" "$dns_campus_passthrough" "$wan_pc_iface" "$dns_upstream_mode" "$dns_block_httpdns"
+	cg_apply_dns_rules "$mode" "$dns_telemetry_block" "$dns_filter_aaaa" "$ntp_hijack" "$dpi_split" "$dns_campus_passthrough" "$wan_pc_iface" "$dns_upstream_mode" "$dns_block_httpdns" "$block_pcdn" "$ipv6_guard" "$ipv6_nat66"
 
 	# 6. Launch UARF (NeolnaX/ua2f-rs: Rust NFQUEUE Streaming HTTP DFA + Aya eBPF TCX + DPI Desync)
 	if [ "$uarf_active" = "1" ]; then
 		if [ "$mode" = "dual_split" ]; then
 			# Dual-Terminal Mode:
-			# - uarf_pc (queues 10010-10011, PC UA + Aya eBPF TCX ingress on br-lan for L3/empty-ACK)
-			# - uarf_mb (queues 10020-10021, Mobile UA)
-			cg_spawn_uarf_instance "uarf_pc" "$pc_q_start" 2 "$ua_mode" "$pc_ua" \
+			# - uarf_pc (PC UA + Aya eBPF TCX ingress on br-lan for L3/empty-ACK)
+			# - uarf_mb (Mobile UA)
+			cg_spawn_uarf_instance "uarf_pc" "$pc_q_start" "$dual_q_cnt" "$ua_mode" "$pc_ua" \
 				"$ebpf_offload" "$lan_dev" "$ipid_enabled" "$tcpts_strip" "$tcpwin_norm" \
 				"$desync_reorder" "$desync_inject" "$desync_inject_ttl" "$desync_ports"
-			cg_spawn_uarf_instance "uarf_mb" "$mb_q_start" 2 "$ua_mode" "$mb_ua" \
+			cg_spawn_uarf_instance "uarf_mb" "$mb_q_start" "$dual_q_cnt" "$ua_mode" "$mb_ua" \
 				"0" "$lan_dev" "$ipid_enabled" "$tcpts_strip" "$tcpwin_norm" \
 				"$desync_reorder" "$desync_inject" "$desync_inject_ttl" "$desync_ports"
 		else
@@ -269,24 +277,60 @@ start_service() {
 	mkdir -p /tmp/campusguard
 	printf '%s\n' "$mode" > /tmp/campusguard/active_mode
 
-	# Flush stale conntrack entries so existing flows immediately adopt updated marks/routes
-	if command -v conntrack >/dev/null 2>&1; then
-		conntrack -F >/dev/null 2>&1 || true
-	elif [ -w /proc/net/nf_conntrack ]; then
-		echo f > /proc/net/nf_conntrack 2>/dev/null || true
+	# Surgical conntrack invalidation: only flush the global conntrack table when global
+	# routing/disguise/offload topology changed; for per-client ban/route/QoS edits, flush
+	# only the affected client IPs so active dorm games, voice calls, and SSH stay uninterrupted.
+	local global_sig="${mode}:${ttl_enabled}:${ttl_value}:${ua_enabled}:${ua_mode}:${ebpf_offload}:${flow_offload_mode}:${ipv6_guard}:${ipv6_nat66}"
+	local prev_sig=""
+	[ -f /tmp/campusguard/global.sig ] && prev_sig="$(cat /tmp/campusguard/global.sig 2>/dev/null || true)"
+
+	local cur_clients_tmp="/tmp/campusguard/clients.sig.new"
+	: > "$cur_clients_tmp"
+	_cg_dump_client_sig() {
+		local cfg="$1" c_en c_ip c_mac c_route c_ban c_dl c_ul
+		config_get_bool c_en "$cfg" enabled 1
+		config_get c_ip "$cfg" ip ""
+		config_get c_mac "$cfg" mac ""
+		config_get c_route "$cfg" route "auto"
+		config_get_bool c_ban "$cfg" ban 0
+		config_get c_dl "$cfg" dl_kbps 0
+		config_get c_ul "$cfg" ul_kbps 0
+		[ -n "$c_ip" ] && printf '%s\t%s:%s:%s:%s:%s\n' "$c_ip" "$c_en" "$c_route" "$c_ban" "$c_dl" "$c_ul" >> "$cur_clients_tmp"
+	}
+	config_foreach _cg_dump_client_sig client
+	sort -u "$cur_clients_tmp" -o "$cur_clients_tmp" 2>/dev/null || true
+
+	if [ "$global_sig" != "$prev_sig" ]; then
+		printf '%s\n' "$global_sig" > /tmp/campusguard/global.sig
+		if command -v conntrack >/dev/null 2>&1; then
+			conntrack -F >/dev/null 2>&1 || true
+		elif [ -w /proc/net/nf_conntrack ]; then
+			echo f > /proc/net/nf_conntrack 2>/dev/null || true
+		fi
+	elif [ -f /tmp/campusguard/clients.sig ] && command -v conntrack >/dev/null 2>&1; then
+		local changed_ips cip
+		changed_ips="$(awk -F '\t' 'NR==FNR {a[$1]=$2; next} {if (a[$1] != $2) print $1; delete a[$1]} END {for (k in a) print k}' /tmp/campusguard/clients.sig "$cur_clients_tmp" 2>/dev/null || true)"
+		for cip in $changed_ips; do
+			printf '%s' "$cip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || continue
+			conntrack -D -s "$cip" >/dev/null 2>&1 || true
+			conntrack -D -d "$cip" >/dev/null 2>&1 || true
+		done
 	fi
+	mv -f "$cur_clients_tmp" /tmp/campusguard/clients.sig
 }
 
 stop_service() {
 	config_load campusguard
-	local pc_table mb_table
+	local pc_table mb_table wan_mb_iface
 	config_get pc_table dual pc_table 1000
 	config_get mb_table dual mb_table 1001
+	config_get wan_mb_iface dual wan_mb_iface "wan_mb"
 
 	cg_clear_nft_rules
 	cg_clear_policy_routes "$pc_table" "$mb_table"
+	cg_teardown_managed_dual_wan "$wan_mb_iface"
 	cg_clear_dns_rules
-	rm -f /tmp/campusguard/active_mode
+	rm -f /tmp/campusguard/active_mode /tmp/campusguard/global.sig /tmp/campusguard/clients.sig
 }
 
 reload_service() {

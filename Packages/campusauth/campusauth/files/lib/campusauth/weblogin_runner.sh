@@ -6,6 +6,7 @@
 
 . /lib/functions.sh
 . /lib/functions/network.sh
+. /lib/campusauth/common.sh
 
 ROLE="primary"
 ONCE=0
@@ -17,7 +18,7 @@ for arg in "$@"; do
 	esac
 done
 
-mkdir -p /tmp/campusauth
+ca_init_runtime
 if [ "$ROLE" = "secondary" ]; then
 	LOG="/tmp/campusauth/weblogin-secondary.log"
 	TAG="weblogin2"
@@ -39,6 +40,7 @@ config_get iface weblogin iface "wan"
 config_get username weblogin username ""
 config_get password weblogin password ""
 config_get login_url weblogin login_url ""
+config_get srun_ac_id weblogin srun_ac_id "1"
 config_get post_data weblogin post_data ""
 config_get ua weblogin user_agent "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 config_get extra_headers weblogin extra_headers ""
@@ -70,15 +72,43 @@ fi
 
 [ "$interval" -ge 10 ] 2>/dev/null || interval=60
 
-# Literal placeholder substitution (safe for '&', '|', and '\' in URLs/passwords/query strings)
+url_encode() {
+	awk '
+	BEGIN {
+		for (i = 1; i <= 255; i++) ord[sprintf("%c", i)] = i
+	}
+	{
+		if (NR > 1) printf "%%0A"
+		n = length($0)
+		for (i = 1; i <= n; i++) {
+			c = substr($0, i, 1)
+			if (c ~ /^[A-Za-z0-9._~-]$/) printf "%s", c
+			else printf "%%%02X", ord[c]
+		}
+	}' <<EOF
+$1
+EOF
+}
+
+# Placeholder substitution with automatic RFC 3986 URL-encoding for {{USER}}/{{PASS}}
+# (plus {{QUERY_ENC}} for Ruijie ePortal and {{RAW_USER}}/{{RAW_PASS}} for custom JSON bodies)
 render_tpl() {
+	local u_enc p_enc q_enc r_enc
+	u_enc="$(url_encode "$username")"
+	p_enc="$(url_encode "$password")"
+	q_enc="$(url_encode "$QUERY")"
+	r_enc="$(url_encode "$REDIRECT_URL")"
 	awk \
-		-v u="$username" \
-		-v p="$password" \
+		-v u="$u_enc" \
+		-v p="$p_enc" \
+		-v ru="$username" \
+		-v rp="$password" \
 		-v ip="$WAN_IP" \
 		-v mac="$WAN_MAC" \
 		-v rurl="$REDIRECT_URL" \
-		-v qry="$QUERY" '
+		-v rurl_enc="$r_enc" \
+		-v qry="$QUERY" \
+		-v qry_enc="$q_enc" '
 	function repl(str, key, val,   out, idx, klen) {
 		klen = length(key)
 		out = ""
@@ -90,16 +120,80 @@ render_tpl() {
 	}
 	{
 		s = $0
+		s = repl(s, "{{USER_ENC}}", u)
+		s = repl(s, "{{PASS_ENC}}", p)
+		s = repl(s, "{{RAW_USER}}", ru)
+		s = repl(s, "{{RAW_PASS}}", rp)
 		s = repl(s, "{{USER}}", u)
 		s = repl(s, "{{PASS}}", p)
 		s = repl(s, "{{WAN_IP}}", ip)
 		s = repl(s, "{{WAN_MAC}}", mac)
+		s = repl(s, "{{REDIRECT_URL_ENC}}", rurl_enc)
 		s = repl(s, "{{REDIRECT_URL}}", rurl)
+		s = repl(s, "{{QUERY_ENC}}", qry_enc)
 		s = repl(s, "{{QUERY}}", qry)
 		printf "%s", s
 	}' <<EOF
 $1
 EOF
+}
+
+do_srun4k_login() {
+	local base_url="$1"
+	local resp_file="$2"
+	local origin ac_id="$srun_ac_id"
+
+	[ -n "$base_url" ] || base_url="$REDIRECT_URL"
+	origin="$(printf '%s' "$base_url" | sed -n 's#^\(https\{0,1\}://[^/?]*\).*#\1#p')"
+	if [ -z "$origin" ]; then
+		log_msg "ERROR: Srun 4K requires portal URL (e.g. http://10.0.0.55) in login_url or 302 redirect"
+		return 1
+	fi
+
+	# Auto-extract ac_id from portal redirect query if present
+	local redir_ac
+	redir_ac="$(printf '%s' "${QUERY}&${base_url#*?}" | sed -n 's/.*\(?:^\|&\)ac_id=\([0-9][0-9]*\).*/\1/p' | head -n 1)"
+	if [ -z "$redir_ac" ]; then
+		redir_ac="$(printf '%s' "$QUERY" | tr '&' '\n' | sed -n 's/^ac_id=\([0-9][0-9]*\)$/\1/p' | head -n 1)"
+	fi
+	[ -n "$redir_ac" ] && ac_id="$redir_ac"
+	[ -n "$ac_id" ] || ac_id="1"
+
+	if ! command -v campus-srun-sign >/dev/null 2>&1; then
+		log_msg "ERROR: campus-srun-sign binary missing"
+		return 1
+	fi
+
+	local ts u_enc chal_file="/tmp/campusauth/${TAG}_srun_chal.txt"
+	ts="$(date +%s)"
+	u_enc="$(url_encode "$username")"
+
+	local chal_url="${origin}/cgi-bin/get_challenge?callback=jQuery1124001&username=${u_enc}&ip=${WAN_IP}&_=${ts}000"
+	curl -s --interface "$WAN_DEV" -m 8 -A "$ua" -o "$chal_file" "$chal_url" 2>/dev/null || return 1
+
+	local token srv_ip
+	token="$(sed -n 's/.*"challenge"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$chal_file" | head -n 1)"
+	srv_ip="$(sed -n 's/.*"client_ip"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$chal_file" | head -n 1)"
+	[ -n "$srv_ip" ] || srv_ip="$WAN_IP"
+	if [ -z "$token" ]; then
+		log_msg "ERROR: Srun 4K get_challenge did not return token: $(head -c 140 "$chal_file" | tr '\r\n' ' ')"
+		return 1
+	fi
+
+	local signed hmd5 info chksum info_enc os_name="Windows+10" dev_name="Windows"
+	case "$ua" in
+		*Android*|*Mobile*) os_name="Android"; dev_name="Linux" ;;
+	esac
+	signed="$(campus-srun-sign "$token" "$username" "$password" "$srv_ip" "$ac_id" 2>/dev/null)" || return 1
+	hmd5="$(printf '%s' "$signed" | awk -F '\t' '{print $1}')"
+	info="$(printf '%s' "$signed" | awk -F '\t' '{print $2}')"
+	chksum="$(printf '%s' "$signed" | awk -F '\t' '{print $3}')"
+	info_enc="$(url_encode "$info")"
+
+	local portal_url="${origin}/cgi-bin/srun_portal?callback=jQuery1124001&action=login&username=${u_enc}&password=%7BMD5%7D${hmd5}&os=${os_name}&name=${dev_name}&double_stack=0&chksum=${chksum}&info=${info_enc}&ac_id=${ac_id}&ip=${srv_ip}&n=200&type=1&_=${ts}001"
+	curl -s --interface "$WAN_DEV" -m 10 -A "$ua" -o "$resp_file" "$portal_url" 2>/dev/null || return 1
+	log_msg "Srun 4K ({SRBX1}) response (ac_id=${ac_id}, ip=${srv_ip}): $(head -c 180 "$resp_file" | tr '\r\n' ' ')"
+	grep -qiE '"error"[[:space:]]*:[[:space:]]*"ok"|"res"[[:space:]]*:[[:space:]]*"ok"|login_ok|suc_msg' "$resp_file"
 }
 
 do_login() {
@@ -170,10 +264,14 @@ do_login() {
 			local target dtpl data
 			target="$(render_tpl "$login_url")"
 			dtpl="$post_data"
-			[ -n "$dtpl" ] || dtpl='userId={{USER}}&password={{PASS}}&service=&queryString={{QUERY}}&operatorPwd=&operatorUserId=&validcode=&passwordEncrypt=false'
+			[ -n "$dtpl" ] || dtpl='userId={{USER}}&password={{PASS}}&service=&queryString={{QUERY_ENC}}&operatorPwd=&operatorUserId=&validcode=&passwordEncrypt=false'
 			data="$(render_tpl "$dtpl")"
 			curl -s --interface "$WAN_DEV" -m 10 -A "$ua" -X POST -d "$data" -o "$resp" "$target" 2>/dev/null || return 1
 			log_msg "Ruijie ePortal response: $(head -c 160 "$resp" | tr '\r\n' ' ')"
+			;;
+		srun4k)
+			do_srun4k_login "$login_url" "$resp"
+			return $?
 			;;
 		srun)
 			local target dtpl data
@@ -185,7 +283,7 @@ do_login() {
 			log_msg "Srun Portal response: $(head -c 160 "$resp" | tr '\r\n' ' ')"
 			;;
 		wispr)
-			/lib/campusauth/esurfing_runner.sh --once
+			/lib/campusauth/esurfing_runner.sh --once --iface "$iface"
 			return $?
 			;;
 		generic_post)

@@ -44,6 +44,7 @@ define Package/campusauth/install
 	$(INSTALL_BIN) ./files/etc/campusauth/weblogin-custom.sh $(1)/etc/campusauth/weblogin-custom.sh
 	$(INSTALL_BIN) ./files/etc/init.d/campusauth $(1)/etc/init.d/campusauth
 
+	$(INSTALL_DATA) ./files/lib/campusauth/common.sh $(1)/lib/campusauth/common.sh
 	$(INSTALL_BIN) ./files/lib/campusauth/mentohust_runner.sh $(1)/lib/campusauth/mentohust_runner.sh
 	$(INSTALL_BIN) ./files/lib/campusauth/minieap_runner.sh $(1)/lib/campusauth/minieap_runner.sh
 	$(INSTALL_BIN) ./files/lib/campusauth/drcom_runner.sh $(1)/lib/campusauth/drcom_runner.sh

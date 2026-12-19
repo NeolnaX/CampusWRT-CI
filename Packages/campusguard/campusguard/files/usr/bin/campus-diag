@@ -135,8 +135,15 @@ run_diag_json() {
 	if [ -n "$wan_gw" ] && ping -c 1 -W 1 "$wan_gw" >/dev/null 2>&1; then
 		gw_ping=1
 	fi
-	local http_code
-	http_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://connect.rom.miui.com/generate_204 2>/dev/null || echo 000)"
+	local http_code probe_url probe_ua
+	if [ "$cg_mode" = "single_mb" ]; then
+		probe_url="http://connect.rom.miui.com/generate_204"
+		probe_ua="$(uci -q get campusguard.main.mb_ua || echo 'Mozilla/5.0 (Linux; Android 15; 24129PN74C) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36')"
+	else
+		probe_url="http://www.msftconnecttest.com/connecttest.txt"
+		probe_ua="Microsoft NCSI"
+	fi
+	http_code="$(curl -s -A "$probe_ua" -o /dev/null -w '%{http_code}' --max-time 2 "$probe_url" 2>/dev/null || echo 000)"
 	if [ "$http_code" = "204" ] || [ "$http_code" = "200" ]; then
 		step5_st="pass"
 		step5_msg="网关连通=${gw_ping}, 外网 HTTP 探测=${http_code} (已通外网)"

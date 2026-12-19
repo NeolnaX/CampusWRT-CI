@@ -4,15 +4,20 @@
 
 . /lib/functions.sh
 . /lib/functions/network.sh
+. /lib/campusauth/common.sh
 
 ROLE="${1:-primary}"
-mkdir -p /tmp/campusauth
+ca_init_runtime
 LOG="/tmp/campusauth/mentohust-${ROLE}.log"
 CONF="/tmp/campusauth/mentohust-${ROLE}.conf"
 
 log_msg() {
 	printf '%s [%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$ROLE" "$1" >> "$LOG"
+	ca_trim_log "$LOG"
 }
+
+ca_start_log_trimmer "$LOG"
+trap '[ -n "${CA_TRIM_PID:-}" ] && kill "$CA_TRIM_PID" 2>/dev/null || true' EXIT
 
 config_load campusauth
 if [ "$ROLE" = "secondary" ]; then
@@ -64,7 +69,9 @@ while true; do
 		continue
 	fi
 
-	cat > "$CONF" <<EOF
+	(
+		umask 077
+		cat > "$CONF" <<EOF
 [MentoHUST]
 Username=${username}
 Password=${password}
@@ -86,6 +93,7 @@ Version=${version}
 DataFile=${data_dir}
 dhcpscript=/usr/bin/renewip ${iface}
 EOF
+	)
 
 	log_msg "Starting mentohust on ${nic} (iface=${iface}, dhcp_mode=${dhcp_mode}, start_mode=${start_mode})"
 	if [ "$ROLE" = "primary" ]; then

@@ -7,7 +7,14 @@
 . /lib/functions/network.sh
 
 ONCE=0
-[ "${1:-}" = "--once" ] && ONCE=1
+OVERRIDE_IFACE=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--once) ONCE=1 ;;
+		--iface) shift; OVERRIDE_IFACE="${1:-}" ;;
+	esac
+	shift
+done
 
 mkdir -p /tmp/campusauth
 LOG="/tmp/campusauth/esurfing.log"
@@ -42,6 +49,7 @@ extract_xml_tag() {
 config_load campusauth
 config_get profile esurfing profile "hubei_mac"
 config_get iface esurfing iface "wan"
+[ -n "$OVERRIDE_IFACE" ] && iface="$OVERRIDE_IFACE"
 config_get username esurfing username ""
 config_get password esurfing password ""
 config_get probe_url esurfing probe_url "http://www.baidu.com/"

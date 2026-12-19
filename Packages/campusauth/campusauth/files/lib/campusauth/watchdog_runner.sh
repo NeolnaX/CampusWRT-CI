@@ -31,9 +31,22 @@ case "$max_fail" in ''|*[!0-9]*) max_fail=3 ;; esac
 
 probe_online() {
 	if [ -n "$check_url" ]; then
-		local code
-		code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 "$check_url" 2>/dev/null || echo 000)"
-		[ "$code" = "204" ] || [ "$code" = "200" ] && return 0
+		local code probe_ua cg_mode
+		cg_mode="$(uci -q get campusguard.main.mode || echo single_pc)"
+		if [ "$cg_mode" = "single_mb" ]; then
+			probe_ua="$(uci -q get campusguard.main.mb_ua || echo 'Mozilla/5.0 (Linux; Android 15; 24129PN74C) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36')"
+		elif printf '%s' "$check_url" | grep -qi 'msftconnecttest\|msftncsi'; then
+			probe_ua="Microsoft NCSI"
+		else
+			probe_ua="$(uci -q get campusguard.main.pc_ua || echo 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36')"
+		fi
+		code="$(curl -s -A "$probe_ua" -o /dev/null -w '%{http_code}' --max-time 4 "$check_url" 2>/dev/null || echo 000)"
+		# Authoritative HTTP check: when check_url is configured, captive-portal 302 redirects
+		# or timeouts must NOT be masked by campus gateway ICMP ping permissiveness.
+		if [ "$code" = "204" ] || [ "$code" = "200" ]; then
+			return 0
+		fi
+		return 1
 	fi
 	for host in $targets; do
 		if ping -c 1 -W 3 "$host" >/dev/null 2>&1; then
@@ -53,9 +66,16 @@ trigger_recovery() {
 			/usr/bin/campus-auto-ifup >/dev/null 2>&1 &
 			;;
 		reboot)
-			log_msg "Watchdog triggering scheduled reboot"
-			sleep 3
-			reboot
+			local up_s=9999
+			[ -r /proc/uptime ] && up_s="$(awk '{print int($1)}' /proc/uptime 2>/dev/null || echo 9999)"
+			if [ "${up_s:-0}" -lt 600 ]; then
+				log_msg "Uptime ${up_s}s < 600s boot grace period; downgrading reboot to ifup_reauth to prevent reboot loop"
+				/usr/bin/campus-auto-ifup >/dev/null 2>&1 &
+			else
+				log_msg "Watchdog triggering scheduled reboot"
+				sleep 3
+				reboot
+			fi
 			;;
 	esac
 }

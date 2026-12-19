@@ -61,13 +61,19 @@ proto_netkeeper_setup() {
 		done
 	fi
 
+	# Store password in a 0600 tmpfs file rather than passing cleartext on pppd CLI argv
+	mkdir -p /tmp/campusauth
+	chmod 700 /tmp/campusauth 2>/dev/null || true
+	local passfile="/tmp/campusauth/nk-${config}.pass"
+	( umask 077 && printf '%s\n' "$password" > "$passfile" )
+
 	proto_run_command "$config" /usr/sbin/pppd \
 		nodetach ipparam "$config" \
 		ifname "pppoe-$config" \
 		lcp-echo-interval "$lcp_interval" lcp-echo-failure "$lcp_failure" lcp-echo-adaptive \
 		nodefaultroute usepeerdns persist maxfail 0 \
 		${ipv6:++ipv6} \
-		user "$username" password "$password" \
+		user "$username" \
 		ip-up-script /lib/netifd/ppp-up \
 		ip-down-script /lib/netifd/ppp-down \
 		mtu "$mtu" mru "$mtu" \
@@ -80,12 +86,14 @@ proto_netkeeper_setup() {
 		plugin campus_netkeeper.so \
 		nk_province "$nk_province" \
 		nk_rawuser "$username" \
+		nk_passfile "$passfile" \
 		${nk_radius:+nk_radius "$nk_radius"} \
 		${nk_prefix:+nk_prefix "$nk_prefix"} \
 		$extra_auth $pppd_options
 }
 
 proto_netkeeper_teardown() {
+	rm -f "/tmp/campusauth/nk-${1}.pass"
 	proto_kill_command "$1"
 }
 

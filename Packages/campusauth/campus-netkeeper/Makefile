@@ -40,12 +40,16 @@ define Build/Compile
 	$(TARGET_CC) $(TARGET_CFLAGS) -DSTANDALONE_CLI \
 		$(PKG_BUILD_DIR)/campus_netkeeper.c \
 		-o $(PKG_BUILD_DIR)/campus-nk-pin
+	$(TARGET_CC) $(TARGET_CFLAGS) \
+		$(PKG_BUILD_DIR)/campus_srun.c \
+		-o $(PKG_BUILD_DIR)/campus-srun-sign
 endef
 
 define Package/campus-netkeeper/install
 	$(INSTALL_DIR) $(1)/usr/lib/pppd/$(PPPD_VER) $(1)/usr/bin $(1)/lib/netifd/proto
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/campus_netkeeper.so $(1)/usr/lib/pppd/$(PPPD_VER)/campus_netkeeper.so
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/campus-nk-pin $(1)/usr/bin/campus-nk-pin
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/campus-srun-sign $(1)/usr/bin/campus-srun-sign
 	$(INSTALL_BIN) ./files/netkeeper.sh $(1)/lib/netifd/proto/netkeeper.sh
 endef
 

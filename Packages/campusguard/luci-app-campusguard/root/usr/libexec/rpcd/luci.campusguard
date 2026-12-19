@@ -12,7 +12,7 @@ case "$1" in
 				/usr/bin/campusguard-verify --json
 				;;
 			capture)
-				read -r input
+				input="$(cat)"
 				secs="$(printf '%s' "$input" | jsonfilter -e '@.seconds' 2>/dev/null || echo 5)"
 				case "$secs" in
 					''|*[!0-9]*) secs=5 ;;
@@ -31,12 +31,12 @@ case "$1" in
 				/usr/bin/campus-diag --clients
 				;;
 			repair)
-				read -r input
+				input="$(cat)"
 				act="$(printf '%s' "$input" | jsonfilter -e '@.action' 2>/dev/null || echo '')"
 				/usr/bin/campus-diag --repair "$act"
 				;;
 			apply_wizard)
-				read -r input
+				input="$(cat)"
 				w_mode="$(printf '%s' "$input" | jsonfilter -e '@.mode' 2>/dev/null || echo single_pc)"
 				w_auth="$(printf '%s' "$input" | jsonfilter -e '@.auth' 2>/dev/null || echo none)"
 				w_user="$(printf '%s' "$input" | jsonfilter -e '@.username' 2>/dev/null || echo '')"
@@ -47,6 +47,10 @@ case "$1" in
 				case "$w_mode" in
 					single_pc|single_mb|dual_split) ;;
 					*) w_mode="single_pc" ;;
+				esac
+				case "$w_auth" in
+					mentohust|minieap|drcom|atclient|weblogin|esurfing|netkeeper|none) ;;
+					*) w_auth="none" ;;
 				esac
 				uci set campusguard.main.enabled='1'
 				uci set "campusguard.main.mode=${w_mode}"
@@ -59,6 +63,7 @@ case "$1" in
 				fi
 				uci commit campusguard
 
+				prev_nk="$(uci -q get campusauth.netkeeper.enabled || echo 0)"
 				# Reset CampusAuth dialer toggles before enabling selected preset
 				for sec in mentohust minieap drcom atclient esurfing weblogin netkeeper; do
 					uci -q set "campusauth.${sec}.enabled=0" || true
@@ -84,12 +89,11 @@ case "$1" in
 				esac
 				uci commit campusauth
 
-				/etc/init.d/campusguard reload >/dev/null 2>&1 &
-				if [ "$w_auth" = "netkeeper" ]; then
-					/usr/bin/campusauth-ctl apply-netkeeper >/dev/null 2>&1 &
-				else
-					/etc/init.d/campusauth reload >/dev/null 2>&1 &
+				if [ "$w_auth" = "netkeeper" ] || [ "$prev_nk" = "1" ] || [ "$(uci -q get network.wan.proto)" = "netkeeper" ]; then
+					/usr/bin/campusauth-ctl apply-netkeeper >/dev/null 2>&1
 				fi
+				/etc/init.d/campusguard reload >/dev/null 2>&1 &
+				/etc/init.d/campusauth reload >/dev/null 2>&1 &
 				printf '{"ok":true,"mode":"%s","auth":"%s"}\n' "$w_mode" "$w_auth"
 				;;
 		esac

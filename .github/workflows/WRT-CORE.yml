@@ -114,7 +114,15 @@ jobs:
       - name: Clone Upstream Firmware Source
         id: clone-code
         run: |
-          git clone --depth=1 --single-branch --branch "$WRT_BRANCH" "$WRT_REPO" ./wrt/
+          for attempt in 1 2 3 4; do
+            rm -rf ./wrt/* ./wrt/.[!.]* ./wrt/..?* 2>/dev/null || true
+            if git clone --depth=1 --single-branch --branch "$WRT_BRANCH" "$WRT_REPO" ./wrt/; then
+              break
+            fi
+            [ "$attempt" -eq 4 ] && { echo "ERROR: failed to clone $WRT_REPO after 4 attempts" >&2; exit 1; }
+            echo "WARN: upstream clone attempt ${attempt}/4 failed; retrying in $((attempt * 15))s..."
+            sleep $((attempt * 15))
+          done
           cd ./wrt/
           WRT_HASH=$(git rev-parse HEAD)
           echo "WRT_HASH=$WRT_HASH" >> "$GITHUB_ENV"
@@ -151,7 +159,15 @@ jobs:
       - name: Update Feeds
         run: |
           cd ./wrt/
-          ./scripts/feeds update -a
+          for attempt in 1 2 3 4; do
+            if ./scripts/feeds update -a && [ -d ./feeds/packages/.git ] && [ -d ./feeds/luci/.git ]; then
+              break
+            fi
+            [ "$attempt" -eq 4 ] && { echo "ERROR: ./scripts/feeds update -a failed after 4 attempts" >&2; exit 1; }
+            echo "WARN: feeds update attempt ${attempt}/4 failed; cleaning partial feeds and retrying in $((attempt * 15))s..."
+            rm -rf ./feeds
+            sleep $((attempt * 15))
+          done
           ./scripts/feeds install -a
 
       - name: Install Custom Packages & Patches
@@ -196,6 +212,16 @@ jobs:
           cd ./wrt/
           "$GITHUB_WORKSPACE/.github/scripts/collect-build-reports.sh"
 
+      - name: Upload Build Reports Artifact
+        if: ${{ !inputs.WRT_TEST && always() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports-${{env.WRT_CONFIG}}-${{env.WRT_DATE}}
+          path: ./build-reports/*
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Save Build Cache
         if: ${{ !inputs.WRT_TEST && success() && steps.cache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
@@ -211,6 +237,7 @@ jobs:
           cd ./wrt/
           mkdir -p ./upload/
           cp -f ./.config "./upload/Config-${WRT_CONFIG}-${WRT_DATE}.txt"
+          [ -f "$GITHUB_WORKSPACE/build-reports/feeds.buildinfo" ] && cp -f "$GITHUB_WORKSPACE/build-reports/feeds.buildinfo" "./upload/Feeds-${WRT_CONFIG}-${WRT_DATE}.buildinfo" || true
           if [[ "$WRT_TEST" != 'true' ]]; then
             echo "WRT_KVER=$(find ./bin/targets/ -type f -name '*.manifest' -exec grep -oP '^kernel - \K[\d\.]+' {} \; | head -n1)" >> "$GITHUB_ENV"
             echo "WRT_LIST=$(find ./bin/targets/ -type f -name '*.manifest' -exec grep -oP '^(luci-theme-|luci-app-|uarf|campusguard|campusauth|campus-netkeeper)[^ ]*' {} \; | sort -u | tr '\n' ' ')" >> "$GITHUB_ENV"
@@ -253,6 +280,24 @@ jobs:
         with:
           name: config-${{env.WRT_CONFIG}}-${{env.WRT_DATE}}
           path: ./wrt/upload/*
+
+      - name: Run QEMU/KVM End-to-End Verification (x86_64)
+        if: ${{ !inputs.WRT_TEST && env.WRT_TARGET == 'x86' }}
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "WARN: /dev/kvm not available on this runner; skipping KVM E2E suite"
+            exit 0
+          fi
+          sudo apt-get -yqq update
+          sudo apt-get install -y --no-install-recommends \
+            dnsmasq-base iptables iproute2 iputils-ping openssh-client ovmf qemu-system-x86 tcpdump
+          IMG_TEST=$(find ./wrt/upload/ -type f -name '*squashfs-combined.img.gz' | head -n 1 || true)
+          [ -n "$IMG_TEST" ] || IMG_TEST=$(find ./wrt/upload/ -type f -name '*squashfs-combined-efi.img.gz' | head -n 1 || true)
+          if [ -z "$IMG_TEST" ]; then
+            echo "ERROR: x86_64 squashfs combined image not found in ./wrt/upload/" >&2
+            exit 1
+          fi
+          sudo "$GITHUB_WORKSPACE/Scripts/test-x86-vm.sh" "$IMG_TEST"
 
       - name: Release Firmware
         if: ${{ !inputs.WRT_TEST }}
@@ -300,6 +345,18 @@ jobs:
             [ "$uploaded" -eq 1 ] || { echo "Failed to upload $f after 5 attempts"; exit 1; }
             sleep 0.6
           done
+
+          # Zero-downtime per-target release rollover: prune older releases & tags for THIS WRT_CONFIG
+          # only AFTER the new release and all its assets have been uploaded successfully.
+          gh release list --repo "$GH_REPO" --limit 100 --json tagName --jq '.[].tagName' |
+            grep -E "^CampusWRT-${WRT_CONFIG}-[0-9]" |
+            while IFS= read -r OLD_TAG; do
+              [ -n "$OLD_TAG" ] || continue
+              [ "$OLD_TAG" = "$TAG" ] && continue
+              echo "Pruning superseded release for ${WRT_CONFIG}: ${OLD_TAG}"
+              gh release delete "$OLD_TAG" --repo "$GH_REPO" --cleanup-tag --yes || \
+                echo "WARN: failed to prune old release ${OLD_TAG}"
+            done
 
   cache-rollover:
     name: Roll Cache Generations (${{inputs.WRT_CONFIG}})

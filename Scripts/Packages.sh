@@ -6,6 +6,23 @@ set -euo pipefail
 
 CI_ROOT="${GITHUB_WORKSPACE:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
 
+GIT_CLONE_RETRY() {
+	local branch="$1"
+	local url="$2"
+	local dest="$3"
+	local attempt
+	for attempt in 1 2 3 4; do
+		rm -rf "$dest"
+		if git clone --depth=1 --single-branch --branch "$branch" "$url" "$dest"; then
+			return 0
+		fi
+		echo "WARN: git clone failed for $url (attempt ${attempt}/4); retrying in $((attempt * 10))s..."
+		sleep $((attempt * 10))
+	done
+	echo "ERROR: git clone failed after 4 attempts: $url" >&2
+	return 1
+}
+
 UPDATE_PACKAGE() {
 	local PKG_NAME=$1
 	local PKG_REPO=$2
@@ -27,8 +44,7 @@ UPDATE_PACKAGE() {
 		fi
 	done
 
-	rm -rf "$REPO_PATH"
-	git clone --depth=1 --single-branch --branch "$PKG_BRANCH" "https://github.com/$PKG_REPO.git" "$REPO_PATH"
+	GIT_CLONE_RETRY "$PKG_BRANCH" "https://github.com/$PKG_REPO.git" "$REPO_PATH"
 
 	if [[ "$PKG_SPECIAL" == "pkg" ]]; then
 		find "$REPO_PATH"/*/ -maxdepth 3 -type d -iname "*$PKG_NAME*" -prune -exec cp -rf {} ./package/ \;

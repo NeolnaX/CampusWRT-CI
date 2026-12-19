@@ -26,13 +26,13 @@ stop_relay() {
 		prev_cg="$(cat "$STATE_FILE")"
 		rm -f "$STATE_FILE"
 		nft delete table inet campusauth_relay 2>/dev/null || true
-		if [ "$prev_cg" = "1" ] && [ -x /etc/init.d/campusguard ]; then
-			uci set campusguard.main.enabled='1'
-			uci commit campusguard
+		if [ "$prev_cg" = "paused_full" ] && [ -x /etc/init.d/campusguard ]; then
 			/etc/init.d/campusguard start >/dev/null 2>&1 || true
 		fi
-		uci set campusauth.portalrelay.enabled='0'
-		uci commit campusauth
+		if [ "$(uci -q get campusauth.portalrelay.enabled)" = "1" ]; then
+			uci set campusauth.portalrelay.enabled='0'
+			uci commit campusauth
+		fi
 		log_msg "PortalRelay stopped; CampusGuard protection restored (prev=${prev_cg})"
 	fi
 }
@@ -44,18 +44,28 @@ start_relay() {
 	config_get duration portalrelay duration "300"
 	[ "$duration" -ge 15 ] 2>/dev/null || duration=300
 
+	# Strict IPv4 validation before emitting nftables syntax
+	if [ -n "$client_ip" ] && ! printf '%s' "$client_ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+		log_msg "ERROR: invalid client_ip '${client_ip}'; aborting PortalRelay"
+		return 1
+	fi
+
 	stop_relay
 
 	local prev_cg
 	prev_cg="$(uci -q get campusguard.main.enabled || echo 0)"
-	printf '%s\n' "$prev_cg" > "$STATE_FILE"
 
 	if [ -n "$client_ip" ]; then
-		# Per-client surgical bypass: exempt this LAN IP from DNS hijack AND UARF NFQUEUE
+		printf '%s\n' "per_client:${client_ip}" > "$STATE_FILE"
+		# Per-client surgical bypass: exempt this LAN IP from DNS hijack, HttpDNS/IPv6 block, UARF NFQUEUE, and forced TTL rewrite
 		nft -f - <<EOF
 table inet campusauth_relay {
     chain prerouting_bypass {
         type nat hook prerouting priority dstnat - 40; policy accept;
+        ip saddr ${client_ip} accept
+    }
+    chain forward_bypass {
+        type filter hook forward priority filter - 10; policy accept;
         ip saddr ${client_ip} accept
     }
     chain postrouting_bypass {
@@ -66,9 +76,12 @@ table inet campusauth_relay {
 EOF
 		log_msg "PortalRelay active for client ${client_ip} (auto-revert in ${duration}s)"
 	else
-		# Full-LAN temporary pause of CampusGuard during initial portal popup
+		# Full-LAN temporary pause of CampusGuard during initial portal popup (zero flash wear)
 		if [ "$prev_cg" = "1" ] && [ -x /etc/init.d/campusguard ]; then
+			printf '%s\n' "paused_full" > "$STATE_FILE"
 			/etc/init.d/campusguard stop >/dev/null 2>&1 || true
+		else
+			printf '%s\n' "none" > "$STATE_FILE"
 		fi
 		log_msg "PortalRelay full-LAN captive-portal window active (auto-revert in ${duration}s)"
 	fi

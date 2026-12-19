@@ -4,13 +4,18 @@
 
 . /lib/functions.sh
 . /lib/functions/network.sh
+. /lib/campusauth/common.sh
 
-mkdir -p /tmp/campusauth
+ca_init_runtime
 LOG="/tmp/campusauth/atclient.log"
 
 log_msg() {
 	printf '%s [atclient] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG"
+	ca_trim_log "$LOG"
 }
+
+ca_start_log_trimmer "$LOG"
+trap '[ -n "${CA_TRIM_PID:-}" ] && kill "$CA_TRIM_PID" 2>/dev/null || true' EXIT
 
 config_load campusauth
 config_get iface atclient iface "wan"

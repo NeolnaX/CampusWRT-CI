@@ -39,6 +39,15 @@ config main 'main'
 	# Keep QUIC (UDP/443) allowed by default so mobile game CDN downloaders (e.g. Tencent GCloud/Puffer, Bilibili) do not stall
 	option block_quic '0'
 	option ipv6_guard '1'
+	# CERNET2 Campus Native IPv6 Single-Terminal Disguise (active when ipv6_guard='0'):
+	# Masquerades LAN IPv6 behind router's single WAN IPv6 + normalizes IPv6 Hop Limit & DSCP
+	option ipv6_nat66 '0'
+	# Optional WebRTC STUN UDP (3478/3479/5349/19302) block to hide multi-client LAN NAT topology
+	option block_stun '0'
+	# Block background PCDN trackers & high-concurrency P2P upload domains
+	option block_pcdn '1'
+	# NFQUEUE fail-open policy: 1 = bypass on daemon reload (zero drop), 0 = strict fail-closed (never leak raw UA)
+	option nfq_fail_open '1'
 	# Domain-based nftset DPI traffic split (game CDN UARF bypass + dual-WAN OS pinning + probe UDP drop)
 	option dpi_split '1'
 	# Hardware/Software Flow Offload Compatibility Mode:

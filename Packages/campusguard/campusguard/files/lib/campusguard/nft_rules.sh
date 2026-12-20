@@ -84,7 +84,12 @@ cg_apply_nft_rules() {
 	local desync_reorder="${24:-0}"
 	local flow_offload_mode="${25:-strict}"
 	local flow_offload_min_bytes="${26:-524288}"
-	local block_httpdns="${27:-1}"
+	local block_httpdns="${27:-smart}"
+	case "$block_httpdns" in
+		strict|2) block_httpdns="strict" ;;
+		0|off|false|no) block_httpdns="0" ;;
+		*) block_httpdns="smart" ;;
+	esac
 	local ipv6_nat66="${28:-0}"
 	local block_stun="${29:-0}"
 	local nfq_fail_open="${30:-1}"
@@ -379,9 +384,8 @@ cg_apply_nft_rules() {
 			echo "        iifname ${lan_in_expr} udp dport 53 redirect to :53"
 		fi
 		if [ "$dns_block_tcp53" = "1" ]; then
-			# Intercept external TCP/53 (all LAN) & DoT/853 (unless client exempted in httpdns_bypass_ips)
+			# Intercept external plaintext TCP/53 (DoT/853 is handled cleanly in forward_guard under strict mode)
 			echo "        iifname ${lan_in_expr} tcp dport 53 redirect to :53"
-			echo "        iifname ${lan_in_expr} ip saddr != @httpdns_bypass_ips tcp dport 853 redirect to :53"
 		fi
 		if [ "$ntp_hijack" = "1" ]; then
 			echo "        iifname ${lan_in_expr} udp dport 123 redirect to :123"
@@ -427,11 +431,21 @@ cg_apply_nft_rules() {
 		fi
 		if [ "$dns_block_tcp53" = "1" ]; then
 			echo "        iifname ${lan_in_expr} tcp dport 53 counter reject with tcp reset comment \"cg_dns_tcp\""
+		fi
+		if [ "$block_httpdns" = "smart" ]; then
+			# Smart layered mode (default):
+			# 1) Block proprietary App HTTP-DNS SDK endpoints (Aliyun EMAS & Tencent HTTPDNS) on 80/443
+			local app_httpdns_ips="{ 182.254.116.116, 182.254.116.117, 203.107.1.1, 203.107.1.33, 203.107.1.34 }"
+			echo "        iifname ${lan_in_expr} ip saddr != @httpdns_bypass_ips tcp dport { 80, 443 } ip daddr ${app_httpdns_ips} counter reject with tcp reset comment \"cg_httpdns\""
+			echo "        iifname ${lan_in_expr} ip saddr != @httpdns_bypass_ips udp dport 443 ip daddr ${app_httpdns_ips} counter reject comment \"cg_httpdns\""
+			# 2) Block plaintext port-80 HTTP-DNS on public DNS IPs while ALLOWING standard encrypted DoH (443) & DoT/DoQ (853)
+			#    so desktop/mobile proxy clients (Bettbox/Clash/Mihomo/Sing-Box) resolve domestic sites cleanly out-of-the-box.
+			local plain_httpdns_ips="{ 1.12.12.12, 119.28.28.28, 119.29.29.29, 120.53.53.53, 180.76.76.200, 223.5.5.5, 223.6.6.6 }"
+			echo "        iifname ${lan_in_expr} ip saddr != @httpdns_bypass_ips tcp dport 80 ip daddr ${plain_httpdns_ips} counter reject with tcp reset comment \"cg_httpdns\""
+		elif [ "$block_httpdns" = "strict" ]; then
+			# Strict mode: also reject all client DoT/DoQ (853) and direct-IP public DoH (443) unless client is in @httpdns_bypass_ips
 			echo "        iifname ${lan_in_expr} ip saddr != @httpdns_bypass_ips tcp dport 853 counter reject with tcp reset comment \"cg_dns_tcp\""
 			echo "        iifname ${lan_in_expr} ip saddr != @httpdns_bypass_ips udp dport 853 counter reject comment \"cg_dns_tcp\""
-		fi
-		if [ "$block_httpdns" = "1" ]; then
-			# Reject LAN direct-IP HttpDNS / public DoH endpoints immediately so apps fall back to router dnsmasq (router OUTPUT https-dns-proxy is unaffected)
 			local httpdns_ips="{ 1.0.0.1, 1.1.1.1, 1.12.12.12, 8.8.4.4, 8.8.8.8, 9.9.9.9, 119.28.28.28, 119.29.29.29, 120.53.53.53, 180.76.76.200, 182.254.116.116, 182.254.116.117, 203.107.1.1, 203.107.1.33, 203.107.1.34, 223.5.5.5, 223.6.6.6 }"
 			echo "        iifname ${lan_in_expr} ip saddr != @httpdns_bypass_ips tcp dport { 80, 443 } ip daddr ${httpdns_ips} counter reject with tcp reset comment \"cg_httpdns\""
 			echo "        iifname ${lan_in_expr} ip saddr != @httpdns_bypass_ips udp dport 443 ip daddr ${httpdns_ips} counter reject comment \"cg_httpdns\""

@@ -90,7 +90,7 @@ return view.extend({
 						[_('内置 DoH 加密引擎'), st.dns_upstream_mode === 'campus_dhcp'
 							? cgui.pill('info', '校内 DHCP 直连模式', false)
 							: cgui.pill(st.doh_running == 1 ? 'ok' : 'err', st.doh_running == 1 ? ('运行中 · ' + (st.doh_endpoints || 'DoH')) : 'DoH 未运行')],
-						[_('埋点 / PCDN / STUN'), '埋点=%s · PCDN=%s · STUN=%s'.format(st.dns_blocklist ? 'ON' : 'OFF', st.block_pcdn ? 'ON' : 'OFF', st.block_stun ? 'ON' : 'OFF')],
+						[_('埋点 / PCDN / HTTP-DNS'), '埋点=%s · PCDN=%s · HTTP-DNS=%s'.format(st.dns_blocklist ? 'ON' : 'OFF', st.block_pcdn ? 'ON' : 'OFF', st.dns_block_httpdns_mode || (st.dns_block_httpdns ? 'smart' : 'off'))],
 						[_('AAAA / NTP / 低TTL Ping'), 'AAAA=%s · NTP=%s · Ping=%s'.format(st.dns_filter_aaaa ? 'ON' : 'OFF', st.ntp_server ? 'ON' : 'OFF', st.icmp_drop_low_ttl ? 'ON' : 'OFF')],
 						[_('IPv6 防护策略'), st.ipv6_guard ? '严格阻断 LAN IPv6' : (st.ipv6_nat66 ? '教育网 IPv6 NAT66 单终端伪装' : '放行 IPv6 + HopLimit 归一')],
 						[_('游戏 / 直播 CDN 白名单'), '游戏 ' + (st.dpi_game_ips || 0) + ' IP · 直播护航 ' + (st.dpi_live_ips || 0) + ' IP'],

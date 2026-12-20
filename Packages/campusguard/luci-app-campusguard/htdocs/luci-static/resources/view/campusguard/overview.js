@@ -297,12 +297,21 @@ return view.extend({
 		o = s.taboption('proto', form.Flag, 'dns_hijack', _('劫持局域网 UDP/53 到本机 dnsmasq'));
 		o.rmempty = false;
 
-		o = s.taboption('proto', form.Flag, 'dns_block_tcp53', _('阻断局域网 TCP/53 与 DoT(853) 绕行'));
+		o = s.taboption('proto', form.Flag, 'dns_block_tcp53', _('阻断局域网明文 TCP/53 绕行'));
 		o.rmempty = false;
 
-		o = s.taboption('proto', form.Flag, 'dns_block_httpdns', _('阻断 App HttpDNS 与公共 DoH 直连'),
-			_('强制 App 回退至路由器本地 dnsmasq（不影响路由器自身 DoH 上游）。极少数校园网下若游戏客户端登录异常可临时关闭排查。'));
-		o.rmempty = false;
+		o = s.taboption('proto', form.ListValue, 'dns_block_httpdns', _('App HttpDNS 与公共 DoH 策略'),
+			_('推荐「智能分层」：拦截手机 App 专有/明文 HTTP-DNS（防埋点绕过 dnsmasq），同时放行标准加密 DoH/DoT（443/853），避免电脑/手机开代理软件（Bettbox/Clash/Sing-Box）时国内直连 DNS 超时。'));
+		o.value('smart', _('智能分层（推荐：拦截 App HTTP-DNS，放行标准加密 DoH/DoT）'));
+		o.value('strict', _('严格全量（同时阻断公共 DoH 443 与 DoT/DoQ 853）'));
+		o.value('0', _('关闭（不拦截 HTTP-DNS / DoH）'));
+		o.default = 'smart';
+		o.cfgvalue = function(section_id) {
+			var v = this.super('cfgvalue', [section_id]);
+			if (v === '1' || !v) return 'smart';
+			if (v === '2') return 'strict';
+			return v;
+		};
 
 		o = s.taboption('proto', form.Flag, 'dns_telemetry_block', _('屏蔽多设备特征与埋点域名'));
 		o.rmempty = false;

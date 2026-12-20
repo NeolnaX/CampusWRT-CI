@@ -37,7 +37,12 @@ if [ "$INTERFACE" = "$wan_pc" ] || [ "$INTERFACE" = "$wan_mb" ]; then
 	config_get_bool icmp_drop_low_ttl main icmp_drop_low_ttl 0
 	config_get_bool dns_hijack main dns_hijack 1
 	config_get_bool dns_block_tcp53 main dns_block_tcp53 1
-	config_get_bool dns_block_httpdns main dns_block_httpdns 1
+	config_get dns_block_httpdns main dns_block_httpdns "smart"
+	case "$dns_block_httpdns" in
+		strict|2) dns_block_httpdns="strict" ;;
+		0|off|false|no) dns_block_httpdns="0" ;;
+		*) dns_block_httpdns="smart" ;;
+	esac
 	config_get_bool dns_filter_aaaa main dns_filter_aaaa 1
 	config_get_bool dns_telemetry_block main dns_telemetry_block 1
 	config_get dns_upstream_mode main dns_upstream_mode "doh"

@@ -17,7 +17,12 @@ cg_apply_dns_rules() {
 	local campus_dns_pass="${6:-1}"
 	local wan_iface="${7:-wan}"
 	local dns_upstream_mode="${8:-doh}"
-	local block_httpdns="${9:-1}"
+	local block_httpdns="${9:-smart}"
+	case "$block_httpdns" in
+		strict|2) block_httpdns="strict" ;;
+		0|off|false|no) block_httpdns="0" ;;
+		*) block_httpdns="smart" ;;
+	esac
 	local block_pcdn="${10:-1}"
 	local ipv6_guard="${11:-1}"
 	local ipv6_nat66="${12:-0}"
@@ -184,7 +189,7 @@ EOF
 		fi
 	fi
 
-	if [ "$telemetry" = "1" ] || [ "$block_httpdns" = "1" ] || [ "$block_pcdn" = "1" ] || [ "$dpi_split" = "1" ] || { [ "$dns_upstream_mode" = "doh" ] && [ "$campus_dns_pass" = "1" ]; }; then
+	if [ "$telemetry" = "1" ] || [ "$block_httpdns" != "0" ] || [ "$block_pcdn" = "1" ] || [ "$dpi_split" = "1" ] || { [ "$dns_upstream_mode" = "doh" ] && [ "$campus_dns_pass" = "1" ]; }; then
 		local tmpf="/tmp/campusguard-dns.tmp"
 		: > "$tmpf"
 		if [ "$telemetry" = "1" ]; then
@@ -223,31 +228,12 @@ EOF
 			fi
 		fi
 
-		if [ "$block_httpdns" = "1" ]; then
+		if [ "$block_httpdns" != "0" ]; then
 			cat >> "$tmpf" <<'EOF'
-# CampusGuard HttpDNS / client-DoH / Private-Relay bypass guard (NXDOMAIN forces fallback to router dnsmasq)
-# Browser & OS DoH/Relay canary domains
-address=/use-application-dns.net/
+# CampusGuard App HttpDNS & iCloud Private-Relay guard (NXDOMAIN forces apps back to router dnsmasq)
 address=/mask.icloud.com/
 address=/mask-h2.icloud.com/
-# Public DoH bootstrap domains (router https-dns-proxy uses IP URLs + bootstrap_dns, unaffected)
-address=/dns.google/
-address=/dns.google.com/
-address=/cloudflare-dns.com/
-address=/one.one.one.one/
-address=/mozilla.cloudflare-dns.com/
-address=/dns.quad9.net/
-address=/dns.adguard.com/
-address=/dns.adguard-dns.com/
-address=/doh.opendns.com/
-address=/dns.nextdns.io/
-address=/dns.alidns.com/
-address=/doh.pub/
-address=/sm2.doh.pub/
-address=/dot.pub/
-address=/dns.pub/
-address=/doh.360.cn/
-# App HttpDNS endpoints
+# App proprietary HttpDNS SDK endpoints
 address=/httpdns.aliyuncs.com/
 address=/httpdns-api.aliyuncs.com/
 address=/httpdns.danuoyi.tbcache.com/
@@ -271,6 +257,28 @@ address=/httpdns.push.oppomobile.com/
 address=/httpdns.ocloud.oppomobile.com/
 address=/httpdns.vivo.com.cn/
 EOF
+			if [ "$block_httpdns" = "strict" ]; then
+				cat >> "$tmpf" <<'EOF'
+# Strict mode: also block browser/client public DoH/DoT bootstrap domains
+address=/use-application-dns.net/
+address=/dns.google/
+address=/dns.google.com/
+address=/cloudflare-dns.com/
+address=/one.one.one.one/
+address=/mozilla.cloudflare-dns.com/
+address=/dns.quad9.net/
+address=/dns.adguard.com/
+address=/dns.adguard-dns.com/
+address=/doh.opendns.com/
+address=/dns.nextdns.io/
+address=/dns.alidns.com/
+address=/doh.pub/
+address=/sm2.doh.pub/
+address=/dot.pub/
+address=/dns.pub/
+address=/doh.360.cn/
+EOF
+			fi
 		fi
 
 		if [ "$block_pcdn" = "1" ]; then

@@ -66,12 +66,13 @@ apply_netkeeper() {
 }
 
 status_json() {
-	local mh=0 me=0 dr=0 at=0 es=0 wl=0 pr=0 nk=0 wd=0 psrv=0 prel=0
+	local mh=0 me=0 dr=0 at=0 es=0 esc=0 wl=0 pr=0 nk=0 wd=0 psrv=0 prel=0
 	pidof mentohust >/dev/null 2>&1 && mh=1
 	pidof minieap >/dev/null 2>&1 && me=1
 	pidof dogcom >/dev/null 2>&1 && dr=1
 	pidof atclient >/dev/null 2>&1 && at=1
 	ps | grep -q '[e]surfing_runner.sh' && es=1
+	pidof esurfingclient >/dev/null 2>&1 && esc=1
 	ps | grep -q '[w]eblogin_runner.sh' && wl=1
 	ps | grep -q '[w]atchdog_runner.sh' && wd=1
 	pidof pppoe-server >/dev/null 2>&1 && psrv=1
@@ -81,11 +82,12 @@ status_json() {
 	nk_iface="$(uci -q get campusauth.netkeeper.iface || echo wan)"
 	[ "$(uci -q get "network.${nk_iface}.proto")" = "netkeeper" ] && nk=1
 
-	local has_mh=0 has_me=0 has_dr=0 has_at=0 has_nk=0 has_srun=0 has_pppoesrv=0 has_pppoerel=0
+	local has_mh=0 has_me=0 has_dr=0 has_at=0 has_esc=0 has_nk=0 has_srun=0 has_pppoesrv=0 has_pppoerel=0
 	command -v mentohust >/dev/null 2>&1 && has_mh=1
 	command -v minieap >/dev/null 2>&1 && has_me=1
 	command -v dogcom >/dev/null 2>&1 && has_dr=1
 	command -v atclient >/dev/null 2>&1 && has_at=1
+	command -v esurfingclient >/dev/null 2>&1 && has_esc=1
 	command -v campus-nk-pin >/dev/null 2>&1 && [ -n "$(ls /usr/lib/pppd/*/campus_netkeeper.so 2>/dev/null)" ] && has_nk=1
 	command -v campus-srun-sign >/dev/null 2>&1 && has_srun=1
 	command -v pppoe-server >/dev/null 2>&1 && has_pppoesrv=1
@@ -109,6 +111,7 @@ status_json() {
     "drcom": ${dr},
     "atclient": ${at},
     "esurfing": ${es},
+    "esurfingclient": ${esc},
     "weblogin": ${wl},
     "portalrelay": ${pr},
     "netkeeper": ${nk},
@@ -121,6 +124,7 @@ status_json() {
     "minieap": ${has_me},
     "dogcom": ${has_dr},
     "atclient": ${has_at},
+    "esurfingclient": ${has_esc},
     "campus_netkeeper": ${has_nk},
     "campus_srun4k": ${has_srun},
     "pppoe_server": ${has_pppoesrv},

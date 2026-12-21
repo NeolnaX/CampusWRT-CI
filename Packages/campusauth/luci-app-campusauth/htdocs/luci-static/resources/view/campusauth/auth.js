@@ -54,6 +54,7 @@ return view.extend({
 			PROTOS.forEach(function(item) {
 				if (r[item.runKey]) activeList.push(item.label);
 			});
+			if (r.esurfingclient) activeList.push('广东天翼 ESurfingClient');
 			if (r.watchdog) activeList.push('断网看门狗');
 			if (r.pppoe_server) activeList.push('PPPoE-Srv');
 			if (r.pppoe_relay) activeList.push('PPPoE-Relay');
@@ -63,6 +64,7 @@ return view.extend({
 				['minieap', 'minieap'],
 				['dogcom', 'dogcom'],
 				['atclient', 'atclient'],
+				['esurfingclient', 'esurfingclient'],
 				['campus_netkeeper', 'netkeeper.so'],
 				['pppoe_server', 'pppoe-srv'],
 				['pppoe_relay', 'pppoe-relay']
@@ -257,8 +259,15 @@ return view.extend({
 		o = s.option(form.Value, 'conf_file', _('配置文件路径（可在“脚本编辑与日志”在线修改）')); o.default = '/etc/campusauth/dogcom.conf';
 
 		/* 5. ESurfing */
-		s = m.section(form.NamedSection, 'esurfing', 'esurfing', _('天翼校园 / 飞Young（云南 & 湖北）'));
+		s = m.section(form.NamedSection, 'esurfing', 'esurfing', _('天翼校园 / 飞Young（云南 & 湖北 WISPr；广东天翼请使用独立 ESurfingClient）'));
 		bindProtoSection('esurfing', s);
+		o = s.option(form.Button, '_open_esurfingclient', _('广东天翼校园客户端 (ESurfingClient-CVersion)'),
+			_('广东高校电信天翼加密认证（多账号 / 时间窗 / 多线标记）已完整集成独立管理页面。'));
+		o.inputtitle = _('前往 服务 → ESurfing 客户端 →');
+		o.inputstyle = 'action';
+		o.onclick = function() {
+			window.location.href = L.url('admin', 'services', 'esurfingclient');
+		};
 		o = s.option(form.Flag, 'enabled', _('启用天翼/飞Young认证')); o.rmempty = false;
 		o = s.option(form.ListValue, 'profile', _('省区协议模板'));
 		o.value('hubei_mac', _('湖北飞Young - Mac/WISPr 版 (!^Mswx0)'));

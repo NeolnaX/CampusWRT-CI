@@ -47,6 +47,18 @@ GIT_CLONE_RETRY() {
 	local attempt
 	for attempt in 1 2 3 4; do
 		rm -rf "$dest"
+		if [ -n "$commit" ]; then
+			# Prefer shallow single-commit fetch (GitHub supports fetch-by-SHA) to avoid
+			# pulling multi-hundred-MB history/docs assets on repos like ESurfingClient-CVersion.
+			if mkdir -p "$dest" && \
+			   git -C "$dest" init -q && \
+			   git -C "$dest" remote add origin "$url" && \
+			   git -C "$dest" fetch --depth=1 --no-tags origin "$commit" && \
+			   git -C "$dest" checkout --detach -q FETCH_HEAD; then
+				return 0
+			fi
+			rm -rf "$dest"
+		fi
 		if git clone --branch "$branch" --single-branch "$url" "$dest"; then
 			if [ -n "$commit" ]; then
 				if git -C "$dest" checkout --detach -q "$commit"; then
@@ -135,11 +147,12 @@ UPDATE_PACKAGE "viking" "VIKINGYFY/packages" "main" "" "$(LOOKUP_LOCK_COMMIT "VI
 rm -rf ./package/luci-theme-vantage
 UPDATE_PACKAGE "maofan" "huladabang/luci-theme-maofan" "main" "" "$(LOOKUP_LOCK_COMMIT "huladabang/luci-theme-maofan" "main")"
 
-# 3. Open-source Campus Network Dialers (Ruijie 802.1X, MiniEAP, Dr.COM, AnLang ATClient)
+# 3. Open-source Campus Network Dialers (Ruijie 802.1X, MiniEAP, Dr.COM, AnLang ATClient, Guangdong ESurfing)
 UPDATE_PACKAGE "mentohust" "KyleRicardo/MentoHUST-OpenWrt-ipk" "master" "" "$(LOOKUP_LOCK_COMMIT "KyleRicardo/MentoHUST-OpenWrt-ipk" "master")"
 UPDATE_PACKAGE "minieap" "ysc3839/openwrt-minieap" "master" "" "$(LOOKUP_LOCK_COMMIT "ysc3839/openwrt-minieap" "master")"
 UPDATE_PACKAGE "dogcom" "mchome/openwrt-dogcom" "master" "" "$(LOOKUP_LOCK_COMMIT "mchome/openwrt-dogcom" "master")"
 UPDATE_PACKAGE "atclient" "lyq1996/openwrt-atclient" "master" "" "$(LOOKUP_LOCK_COMMIT "lyq1996/openwrt-atclient" "master")"
+UPDATE_PACKAGE "esurfingclient" "BadGhost520/ESurfingClient-CVersion" "master" "" "$(LOOKUP_LOCK_COMMIT "BadGhost520/ESurfingClient-CVersion" "master")" "luci-app-esurfingclient"
 
 # 4. Local Clean-Room CampusGuard & CampusAuth Packages (x86_64 & ARM shared)
 echo "=== Installing local CampusGuard & CampusAuth packages ==="

@@ -28,6 +28,7 @@ endef
 
 define Package/campusauth/conffiles
 /etc/config/campusauth
+/etc/config/multidial
 /etc/campusauth/dogcom.conf
 /etc/campusauth/weblogin-custom.sh
 endef
@@ -40,8 +41,9 @@ define Package/campusauth/install
 	$(INSTALL_DIR) $(1)/lib/campusauth $(1)/usr/bin
 
 	$(INSTALL_CONF) ./files/etc/config/campusauth $(1)/etc/config/campusauth
+	$(INSTALL_CONF) ./files/etc/config/multidial $(1)/etc/config/multidial
 	$(INSTALL_CONF) ./files/etc/campusauth/dogcom.conf $(1)/etc/campusauth/dogcom.conf
-	chmod 0600 $(1)/etc/config/campusauth $(1)/etc/campusauth/dogcom.conf
+	chmod 0600 $(1)/etc/config/campusauth $(1)/etc/config/multidial $(1)/etc/campusauth/dogcom.conf
 	$(INSTALL_BIN) ./files/etc/campusauth/weblogin-custom.sh $(1)/etc/campusauth/weblogin-custom.sh
 	$(INSTALL_BIN) ./files/etc/init.d/campusauth $(1)/etc/init.d/campusauth
 
@@ -57,6 +59,7 @@ define Package/campusauth/install
 	$(INSTALL_BIN) ./files/lib/campusauth/watchdog_runner.sh $(1)/lib/campusauth/watchdog_runner.sh
 	$(INSTALL_BIN) ./files/lib/campusauth/pppoe_tools.sh $(1)/lib/campusauth/pppoe_tools.sh
 	$(INSTALL_BIN) ./files/usr/bin/campusauth-ctl $(1)/usr/bin/campusauth-ctl
+	$(INSTALL_BIN) ./files/usr/bin/multidial-ctl $(1)/usr/bin/multidial-ctl
 	$(INSTALL_BIN) ./files/usr/bin/renewip $(1)/usr/bin/renewip
 	$(INSTALL_BIN) ./files/usr/bin/campus-auto-ifdown $(1)/usr/bin/campus-auto-ifdown
 	$(INSTALL_BIN) ./files/usr/bin/campus-auto-ifup $(1)/usr/bin/campus-auto-ifup

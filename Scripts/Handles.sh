@@ -260,6 +260,7 @@ if [ -d "$PACKAGE_PATH/campusauth" ]; then
 		"$PACKAGE_PATH/campusauth/campusauth/files/etc/campusauth/weblogin-custom.sh" \
 		"$PACKAGE_PATH/campusauth/campusauth/files/lib/campusauth/"*.sh \
 		"$PACKAGE_PATH/campusauth/campusauth/files/usr/bin/campusauth-ctl" \
+		"$PACKAGE_PATH/campusauth/campusauth/files/usr/bin/multidial-ctl" \
 		"$PACKAGE_PATH/campusauth/campusauth/files/usr/bin/renewip" \
 		"$PACKAGE_PATH/campusauth/campusauth/files/usr/bin/campus-auto-ifdown" \
 		"$PACKAGE_PATH/campusauth/campusauth/files/usr/bin/campus-auto-ifup" \

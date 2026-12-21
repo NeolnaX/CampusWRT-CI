@@ -1,0 +1,17 @@
+{
+  "luci-app-multidial": {
+    "description": "Grant ubus RPC and UCI access for Single-Line Multi-Dial",
+    "read": {
+      "uci": [ "multidial", "campusmwan", "network" ],
+      "ubus": {
+        "luci.multidial": [ "status" ]
+      }
+    },
+    "write": {
+      "uci": [ "multidial", "campusmwan", "network", "firewall" ],
+      "ubus": {
+        "luci.multidial": [ "save_and_apply" ]
+      }
+    }
+  }
+}

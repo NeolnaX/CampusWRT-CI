@@ -1,0 +1,13 @@
+{
+  "admin/network/multidial": {
+    "title": "多拨账号",
+    "order": 41,
+    "action": {
+      "type": "view",
+      "path": "multidial/main"
+    },
+    "depends": {
+      "acl": [ "luci-app-multidial" ]
+    }
+  }
+}

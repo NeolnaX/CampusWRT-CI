@@ -140,6 +140,9 @@ UPDATE_PACKAGE "uarf" "NeolnaX/ua2f-rs" "main" "" "$(LOOKUP_LOCK_COMMIT "NeolnaX
 # 1b. Rust + Aya eBPF clsact QoS & Gaming Accelerator (NeolnaX/campus-qos)
 UPDATE_PACKAGE "campus-qos" "NeolnaX/campus-qos" "main" "" "$(LOOKUP_LOCK_COMMIT "NeolnaX/campus-qos" "main")"
 
+# 1c. Rust + Aya eBPF Multi-WAN Policy Router (NeolnaX/campus-mwan)
+UPDATE_PACKAGE "campus-mwan" "NeolnaX/campus-mwan" "main" "" "$(LOOKUP_LOCK_COMMIT "NeolnaX/campus-mwan" "main")"
+
 # 2. VIKINGYFY curated packages (homeproxy / sing-box / miniupnpd / luci-app-upnp)
 UPDATE_PACKAGE "viking" "VIKINGYFY/packages" "main" "" "$(LOOKUP_LOCK_COMMIT "VIKINGYFY/packages" "main")" "axonhub gecoosac miniupnpd sing-box luci-app-homeproxy luci-app-upnp luci-app-wolultra"
 

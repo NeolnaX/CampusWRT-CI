@@ -2,6 +2,7 @@
 # Pinned third-party and companion package commits for reproducible CampusWRT-CI builds.
 # Format: <owner/repo> <branch> <40-char-commit-sha>
 NeolnaX/ua2f-rs main 4ce2039bc9698e66fdd500391ba62852beba7535
+NeolnaX/campus-mwan main 47e341812749562d4616cfae817b15f68c0fbfd7
 NeolnaX/campus-qos main ed418920539ef45f5f5c4aa8c2e159ba414afcc0
 VIKINGYFY/packages main 3355e7d3dabc65d053669d8b1ecebee1772c052f
 huladabang/luci-theme-maofan main b462e42bf99ee4f79a8592eab0c0f06af734decb

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+# CampusAuth Single-Line Multi-Dial Configuration (macvlan + ESurfingClient + CampusMWAN eBPF)
+
+config global 'main'
+	option enabled '0'
+	option mode 'both'
+	option parent_iface 'wan'
+	option balance_mode 'weighted'
+	option sticky_mode 'flow'
+	option probe_targets '223.5.5.5:53,119.29.29.29:53'

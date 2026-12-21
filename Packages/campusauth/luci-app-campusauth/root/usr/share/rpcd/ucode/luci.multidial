@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT
+// In-process rpcd ucode backend for Single-Line Multi-Dial (macvlan + ESurfingClient + CampusMWAN eBPF).
+
+'use strict';
+
+import { popen } from 'fs';
+import { cursor } from 'uci';
+
+const VALID_MODES = { both: true, wired: true, wireless: true };
+const VALID_BALANCE = { weighted: true, failover: true, lowest_rtt: true };
+const VALID_STICKY = { flow: true, dst: true, src: true, none: true };
+
+function run_ctl_json(arg) {
+	const p = popen(`/usr/bin/multidial-ctl ${arg} 2>/dev/null`, 'r');
+	if (!p) return { ok: false, error: 'multidial-ctl exec failed' };
+	const out = p.read('all');
+	p.close();
+	if (!out) return { ok: false, error: 'empty output' };
+	try {
+		return json(out);
+	} catch (e) {
+		return { ok: false, error: 'invalid json from multidial-ctl' };
+	}
+}
+
+const methods = {
+	status: {
+		call: function() {
+			return run_ctl_json('status');
+		}
+	},
+
+	save_and_apply: {
+		args: {
+			enabled: false,
+			mode: 'both',
+			parent_iface: 'wan',
+			balance_mode: 'weighted',
+			sticky_mode: 'flow',
+			tabs: {}
+		},
+		call: function(req) {
+			const args = req.args ?? {};
+			const enabled = args.enabled ? '1' : '0';
+			const mode = VALID_MODES[args.mode] ? args.mode : 'both';
+			const balance_mode = VALID_BALANCE[args.balance_mode] ? args.balance_mode : 'weighted';
+			const sticky_mode = VALID_STICKY[args.sticky_mode] ? args.sticky_mode : 'flow';
+			let parent_iface = args.parent_iface ?? 'wan';
+			if (!match(parent_iface, /^[A-Za-z0-9_.-]{1,32}$/)) parent_iface = 'wan';
+
+			const u = cursor();
+			u.load('multidial');
+			u.set('multidial', 'main', 'global');
+			u.set('multidial', 'main', 'enabled', enabled);
+			u.set('multidial', 'main', 'mode', mode);
+			u.set('multidial', 'main', 'parent_iface', parent_iface);
+			u.set('multidial', 'main', 'balance_mode', balance_mode);
+			u.set('multidial', 'main', 'sticky_mode', sticky_mode);
+
+			const tabs = (type(args.tabs) == 'object') ? args.tabs : {};
+			for (let m in ['both', 'wired', 'wireless']) {
+				const rows = (type(tabs[m]) == 'array') ? tabs[m] : null;
+				if (!rows) continue;
+				for (let i = 1; i <= 10; i++) {
+					const row = rows[i - 1] ?? {};
+					const sid = `${m}_${i}`;
+					const usr = trim('' + (row.username ?? ''));
+					const pwd = '' + (row.password ?? '');
+					if (length(usr) > 64 || length(pwd) > 128) continue;
+					if (usr != '') {
+						u.set('multidial', sid, 'account');
+						u.set('multidial', sid, 'mode', m);
+						u.set('multidial', sid, 'idx', `${i}`);
+						u.set('multidial', sid, 'username', usr);
+						u.set('multidial', sid, 'password', pwd);
+					} else {
+						u.delete('multidial', sid);
+					}
+				}
+			}
+			u.commit('multidial');
+			system(['chmod', '600', '/etc/config/multidial']);
+
+			return run_ctl_json('apply');
+		}
+	}
+};
+
+return { 'luci.multidial': methods };

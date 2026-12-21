@@ -79,7 +79,7 @@ cg_spawn_uarf_instance() {
 	local clear_ecn="${16:-0}"
 
 	procd_open_instance "$name"
-	procd_set_param command "$UARF_BIN" -q "$q_start" -n "$q_count" --ttl 0 --bypass-intranet --preserve-mark-mask 0xf0000000
+	procd_set_param command "$UARF_BIN" -q "$q_start" -n "$q_count" --ttl 0 --bypass-intranet --preserve-mark-mask 0xfc000000
 	if [ -n "$stats_file" ]; then
 		procd_append_param command --stats-file "$stats_file" --stats-interval 2
 	fi

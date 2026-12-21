@@ -1026,7 +1026,7 @@ uci commit campusguard
 sleep 3
 ORIG_UA="SecretLaptopUA/9.9 (CustomOS; DeviceID=12345)"
 DESYNC_RESP="$(ip netns exec ns_cg_mb curl -s --max-time 6 -A "$ORIG_UA" http://203.0.113.10/desync-f || true)"
-SEQADJ_WARNS="$(vm_ssh "dmesg | grep -ciE 'nf_ct_seqadj|nfct_seqadj_ext_add' || echo 0" | tr -d '\r')"
+SEQADJ_WARNS="$(vm_ssh "dmesg | grep -ciE 'nf_ct_seqadj|nfct_seqadj_ext_add' || true" | tr -d '\r\n ')"
 echo "UARF f_fill + DPI Desync response: $DESYNC_RESP (seqadj_warns=$SEQADJ_WARNS)"
 vm_ssh "uci set campusguard.main.ua_mode='custom'; uci set campusguard.main.desync_reorder='0'; uci set campusguard.main.desync_inject='0'; uci commit campusguard" >/dev/null 2>&1
 EXPECTED_F="$(printf '%45s' '' | tr ' ' 'F')"

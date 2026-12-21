@@ -185,7 +185,10 @@ static void nk_generate_pin(const char *raw_user, const char *radius, char prefi
 
 	if (mode == 2) {
 		/* Hainan sxplugin hex PIN format: \r\n + 8-hex(time_hash) + 4-hex(md5[0..1]) + raw_user */
-		if (out_sz < 16 + strlen(raw_user)) return;
+		if (out_sz < 16 + strlen(raw_user)) {
+			memset(out, 0, out_sz);
+			return;
+		}
 		snprintf(out, out_sz, "\r%c%02x%02x%02x%02x%02x%02x%s",
 			prefix1,
 			time_hash[0], time_hash[1], time_hash[2], time_hash[3],
@@ -208,7 +211,10 @@ static void nk_generate_pin(const char *raw_user, const char *radius, char prefi
 		if (pin27[i] >= 0x40) pin27[i]++;
 	}
 
-	if (out_sz < 12 + strlen(raw_user)) return;
+	if (out_sz < 12 + strlen(raw_user)) {
+		memset(out, 0, out_sz);
+		return;
+	}
 	out[0] = '\r';
 	out[1] = prefix1;
 	memcpy(out + 2, pin27, 6);
@@ -335,6 +341,10 @@ static void nk_fill_credentials(char *u, char *p, const char *proto_tag) {
 
 	char pin[MAXNAMELEN] = {0};
 	nk_generate_pin(base_user, radius, prefix1, mode, time(NULL), pin, sizeof(pin));
+	if (pin[0] == '\0') {
+		error("campus_netkeeper: raw username too long for PIN buffer");
+		return;
+	}
 
 	if (u) {
 		strncpy(u, pin, MAXNAMELEN - 1);

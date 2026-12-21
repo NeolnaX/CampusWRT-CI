@@ -89,7 +89,16 @@ if [ "${cpu_cnt:-1}" -ge 2 ]; then
 	fi
 fi
 
-# 8. Enable CampusGuard service on boot
+# 8. Disable maofan theme background WAN probes (auto STUN to miwifi/gou.fan, Bing wallpaper, update check)
+#    so router-originated probes never leak OpenWrt/router fingerprints onto the campus WAN.
+if [ -f /etc/config/maofan ]; then
+	uci -q set maofan.main.auto_nat='0' || true
+	uci -q set maofan.main.wallpaper_mode='none' || true
+	uci -q set maofan.main.update_check='0' || true
+	uci -q commit maofan || true
+fi
+
+# 9. Enable CampusGuard service on boot
 if [ -x /etc/init.d/campusguard ]; then
 	/etc/init.d/campusguard enable 2>/dev/null || true
 fi

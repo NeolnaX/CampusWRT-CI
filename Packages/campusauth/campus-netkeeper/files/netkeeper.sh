@@ -62,10 +62,29 @@ proto_netkeeper_setup() {
 	fi
 
 	# Store password in a 0600 tmpfs file rather than passing cleartext on pppd CLI argv
-	mkdir -p /tmp/campusauth
+	mkdir -m 0700 -p /tmp/campusauth
 	chmod 700 /tmp/campusauth 2>/dev/null || true
 	local passfile="/tmp/campusauth/nk-${config}.pass"
 	( umask 077 && printf '%s\n' "$password" > "$passfile" )
+
+	# Strip dangerous pppd command/plugin directives from user-supplied pppd_options
+	local safe_pppd_opts="" opt="" skip_next=0
+	for opt in $pppd_options; do
+		if [ "$skip_next" = "1" ]; then
+			skip_next=0
+			continue
+		fi
+		case "$opt" in
+			pty|connect|disconnect|init|welcome|plugin|ip-up-script|ip-down-script|ipv6-up-script|ipv6-down-script|auth-up-script|auth-down-script|file)
+				skip_next=1
+				continue
+				;;
+			*[!A-Za-z0-9._:=+-]*)
+				continue
+				;;
+		esac
+		safe_pppd_opts="${safe_pppd_opts}${safe_pppd_opts:+ }${opt}"
+	done
 
 	proto_run_command "$config" /usr/sbin/pppd \
 		nodetach ipparam "$config" \
@@ -89,7 +108,7 @@ proto_netkeeper_setup() {
 		nk_passfile "$passfile" \
 		${nk_radius:+nk_radius "$nk_radius"} \
 		${nk_prefix:+nk_prefix "$nk_prefix"} \
-		$extra_auth $pppd_options
+		$extra_auth $safe_pppd_opts
 }
 
 proto_netkeeper_teardown() {

@@ -8,14 +8,22 @@
 
 ca_init_runtime
 LOG="/tmp/campusauth/minieap.log"
+CONF="/tmp/campusauth/minieap.conf"
 
 log_msg() {
 	printf '%s [minieap] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG"
 	ca_trim_log "$LOG"
 }
 
+ME_PID=""
+cleanup() {
+	[ -n "${ME_PID:-}" ] && kill "$ME_PID" 2>/dev/null || true
+	[ -n "${CA_TRIM_PID:-}" ] && kill "$CA_TRIM_PID" 2>/dev/null || true
+	rm -f /tmp/campusauth/8021x_ok "$CONF"
+}
 ca_start_log_trimmer "$LOG"
-trap '[ -n "${CA_TRIM_PID:-}" ] && kill "$CA_TRIM_PID" 2>/dev/null || true' EXIT
+trap 'cleanup; exit 0' INT TERM
+trap 'cleanup' EXIT
 
 config_load campusauth
 config_get username minieap username ""
@@ -29,6 +37,11 @@ config_get stage_timeout minieap stage_timeout "5"
 config_get dhcp_type minieap dhcp_type "1"
 config_get extra_args minieap extra_args ""
 
+username="$(ca_sanitize_line "$username")"
+password="$(ca_sanitize_line "$password")"
+case "$iface" in
+	''|*[!A-Za-z0-9_.-]*) iface="wan" ;;
+esac
 [ -n "$username" ] || { log_msg "ERROR: username is empty"; exit 1; }
 
 while true; do
@@ -43,18 +56,42 @@ while true; do
 		continue
 	fi
 
+	# Pass credentials via 0600 conf-file so plaintext password never appears in ps / /proc/<pid>/cmdline.
+	(
+		umask 077
+		cat > "$CONF" <<EOF
+username=${username}
+password=${password}
+nic=${nic}
+module=${module}
+max-fail=${max_fail}
+max-retries=${max_retries}
+heartbeat=${heartbeat}
+stage-timeout=${stage_timeout}
+dhcp-type=${dhcp_type}
+dhcp-script=/usr/bin/renewip ${iface}
+EOF
+	)
+
 	log_msg "Starting minieap on ${nic} (module=${module}, dhcp_type=${dhcp_type})"
-	( sleep 5; pidof minieap >/dev/null 2>&1 && touch /tmp/campusauth/8021x_ok ) &
 	# shellcheck disable=SC2086
-	minieap -u "$username" -p "$password" -n "$nic" \
-		--module "$module" \
-		--max-fail "$max_fail" \
-		--max-retries "$max_retries" \
-		--heartbeat "$heartbeat" \
-		--stage-timeout "$stage_timeout" \
-		--dhcp-type "$dhcp_type" \
-		--dhcp-script "/usr/bin/renewip ${iface}" \
-		$extra_args >> "$LOG" 2>&1 || true
+	minieap --conf-file "$CONF" $extra_args >> "$LOG" 2>&1 &
+	ME_PID=$!
+	(
+		waited_ok=0
+		while [ "$waited_ok" -lt 20 ]; do
+			kill -0 "$ME_PID" 2>/dev/null || exit 0
+			if tail -n 30 "$LOG" 2>/dev/null | grep -qiE '认证成功|EAP_SUCCESS|SUCCESS|keepalive|online'; then
+				touch /tmp/campusauth/8021x_ok
+				exit 0
+			fi
+			sleep 1
+			waited_ok=$((waited_ok + 1))
+		done
+		kill -0 "$ME_PID" 2>/dev/null && touch /tmp/campusauth/8021x_ok
+	) &
+	wait "$ME_PID" || true
+	ME_PID=""
 	rm -f /tmp/campusauth/8021x_ok
 	log_msg "minieap exited; retrying in 10s..."
 	sleep 10

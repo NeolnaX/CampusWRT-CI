@@ -246,7 +246,7 @@ jobs:
             if [[ "$WRT_TARGET" == "x86" ]]; then
               IMG_GZ=$(find ./bin/targets/x86/64/ -type f -name '*squashfs-combined-efi.img.gz' | head -n 1 || true)
               if [ -n "$IMG_GZ" ]; then
-                TMP_RAW="/tmp/campuswrt-x86-efi.img"
+                TMP_RAW="$(mktemp ./upload/.campuswrt-x86-efi.XXXXXX)"
                 gzip -dc "$IMG_GZ" > "$TMP_RAW"
                 if ! find ./bin/targets/x86/64/ -type f -name '*.qcow2' | grep -q .; then
                   qemu-img convert -f raw -O qcow2 -c "$TMP_RAW" "./upload/campuswrt-x86-64-efi-${WRT_DATE}.qcow2"
@@ -307,15 +307,16 @@ jobs:
         run: |
           set -euo pipefail
           TAG="CampusWRT-${WRT_CONFIG}-${WRT_DATE}"
-          NOTES_FILE="/tmp/release-notes-${WRT_CONFIG}.md"
-          cat > "$NOTES_FILE" <<EOF
-          ## CampusWRT (${WRT_CONFIG})
-          - **Upstream**: \`${WRT_REPO}\` (\`${WRT_BRANCH}\` @ \`${WRT_HASH}\`)
-          - **Kernel**: \`${WRT_KVER}\`
-          - **Default Theme**: \`${WRT_THEME}\`
-          - **Default LAN IP**: \`${WRT_IP}\` (SSH & LuCI enabled, root password unset)
-          - **Included Core Apps**: \`${WRT_LIST}\`
-          EOF
+          NOTES_FILE="$(mktemp)"
+          trap 'rm -f "$NOTES_FILE"' EXIT
+          {
+            printf '## CampusWRT (%s)\n' "${WRT_CONFIG}"
+            printf -- '- **Upstream**: `%s` (`%s` @ `%s`)\n' "${WRT_REPO}" "${WRT_BRANCH}" "${WRT_HASH}"
+            printf -- '- **Kernel**: `%s`\n' "${WRT_KVER}"
+            printf -- '- **Default Theme**: `%s`\n' "${WRT_THEME}"
+            printf -- '- **Default LAN IP**: `%s` (SSH & LuCI enabled, root password unset)\n' "${WRT_IP}"
+            printf -- '- **Included Core Apps**: `%s`\n' "${WRT_LIST}"
+          } > "$NOTES_FILE"
 
           # Create release first (with retry in case of transient API lag)
           for attempt in 1 2 3 4; do

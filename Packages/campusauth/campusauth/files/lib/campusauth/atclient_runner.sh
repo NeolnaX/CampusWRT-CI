@@ -14,8 +14,14 @@ log_msg() {
 	ca_trim_log "$LOG"
 }
 
+AT_PID=""
+cleanup() {
+	[ -n "${AT_PID:-}" ] && kill "$AT_PID" 2>/dev/null || true
+	[ -n "${CA_TRIM_PID:-}" ] && kill "$CA_TRIM_PID" 2>/dev/null || true
+}
 ca_start_log_trimmer "$LOG"
-trap '[ -n "${CA_TRIM_PID:-}" ] && kill "$CA_TRIM_PID" 2>/dev/null || true' EXIT
+trap 'cleanup; exit 0' INT TERM
+trap 'cleanup' EXIT
 
 config_load campusauth
 config_get iface atclient iface "wan"
@@ -42,7 +48,10 @@ while true; do
 	log_msg "Starting atclient on ${wandev} (ip=${wanip}, server=${server_ip:-auto}, service=${service_type:-auto})"
 	atclient -u "$username" -p "$password" -d "$wandev" \
 		${server_ip:+-i "$server_ip"} \
-		${service_type:+-s "$service_type"} >> "$LOG" 2>&1 || true
+		${service_type:+-s "$service_type"} >> "$LOG" 2>&1 &
+	AT_PID=$!
+	wait "$AT_PID" || true
+	AT_PID=""
 
 	[ "$auto_reconnect" = "1" ] || break
 	log_msg "atclient exited; retrying in 5s..."

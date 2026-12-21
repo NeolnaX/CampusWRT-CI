@@ -37,13 +37,18 @@ return view.extend({
 		var clients = data[0] || [];
 		var m, s, o;
 
+		var quickBusy = false;
 		var quickAssign = function(c, routeVal, banVal, httpdnsVal) {
-			var found = null;
+			if (quickBusy) return;
+			quickBusy = true;
+			var matched = [];
 			uci.sections('campusguard', 'client', function(sec) {
 				if ((c.ip && sec.ip === c.ip) || (c.mac && sec.mac && sec.mac.toLowerCase() === c.mac.toLowerCase()))
-					found = sec['.name'];
+					matched.push(sec['.name']);
 			});
-			var sid = found || uci.add('campusguard', 'client');
+			var sid = matched.length ? matched[0] : uci.add('campusguard', 'client');
+			for (var di = 1; di < matched.length; di++)
+				uci.remove('campusguard', matched[di]);
 			uci.set('campusguard', sid, 'enabled', '1');
 			if (c.hostname) uci.set('campusguard', sid, 'comment', c.hostname);
 			if (c.ip) uci.set('campusguard', sid, 'ip', c.ip);
@@ -56,6 +61,9 @@ return view.extend({
 			}).then(function() {
 				ui.addNotification(null, E('p', _('已更新终端 %s 策略并重载 nftables。').format(c.ip || c.mac)), 'info');
 				window.location.reload();
+			}).catch(function(err) {
+				quickBusy = false;
+				ui.addNotification(null, E('p', _('保存终端规则失败: %s').format(err && err.message ? err.message : String(err))), 'error');
 			});
 		};
 
@@ -198,11 +206,11 @@ return view.extend({
 		o.default = '0';
 		o.rmempty = false;
 
-		o = s.option(form.Value, 'dl_kbps', _('下行限速 (KB/s)'));
+		o = s.option(form.Value, 'dl_kbps', _('下行硬限速 (KB/s，1 MB/s = 1024；建议优先用 CampusQoS kbps)'));
 		o.datatype = 'uinteger';
 		o.default = '0';
 
-		o = s.option(form.Value, 'ul_kbps', _('上行限速 (KB/s)'));
+		o = s.option(form.Value, 'ul_kbps', _('上行硬限速 (KB/s，1 MB/s = 1024；建议优先用 CampusQoS kbps)'));
 		o.datatype = 'uinteger';
 		o.default = '0';
 

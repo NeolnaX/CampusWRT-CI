@@ -3,11 +3,12 @@
 # Unified Outer-Network Watchdog for CampusAuth (mentohust / minieap / drcom / atclient / esurfing / weblogin)
 
 . /lib/functions.sh
+. /lib/campusauth/common.sh
 
 ONCE=0
 [ "${1:-}" = "--once" ] && ONCE=1
 
-mkdir -p /tmp/campusauth
+ca_init_runtime
 LOG="/tmp/campusauth/watchdog.log"
 
 log_msg() {

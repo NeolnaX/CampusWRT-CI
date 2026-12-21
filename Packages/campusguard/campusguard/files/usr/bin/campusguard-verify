@@ -16,7 +16,12 @@ json_esc() {
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--json) JSON_OUT=1 ;;
-		--capture) shift; CAP_SECS="${1:-5}" ;;
+		--capture)
+			shift
+			CAP_SECS="${1:-5}"
+			case "$CAP_SECS" in ''|*[!0-9]*) CAP_SECS=5 ;; esac
+			[ "$CAP_SECS" -gt 15 ] && CAP_SECS=15
+			;;
 	esac
 	shift
 done
@@ -131,12 +136,17 @@ fi
 
 CAP_SUMMARY="skipped"
 if [ "$CAP_SECS" -gt 0 ] && [ -n "$WAN_PC_DEV" ] && command -v tcpdump >/dev/null 2>&1; then
-	CAP_TMP="/tmp/campusguard-cap.txt"
+	CAP_TMP="$(mktemp /tmp/campusguard-cap.XXXXXX)"
+	chmod 600 "$CAP_TMP" 2>/dev/null || true
+	trap 'rm -f "$CAP_TMP"' EXIT INT TERM
 	timeout "$CAP_SECS" tcpdump -i "$WAN_PC_DEV" -nn -v -c 50 "ip and src host ${WAN_PC_IP:-0.0.0.0}" > "$CAP_TMP" 2>/dev/null || true
 	TTLS="$(grep -oE 'ttl [0-9]+' "$CAP_TMP" | sort -u | tr '\n' ',' | sed 's/,$//')"
 	IDS="$(grep -oE 'id [0-9]+' "$CAP_TMP" | head -n 8 | tr '\n' ',' | sed 's/,$//')"
 	PKTS="$(grep -c 'ttl ' "$CAP_TMP" 2>/dev/null || echo 0)"
 	CAP_SUMMARY="pkts=${PKTS};ttls=${TTLS:-none};sample_ids=${IDS:-none}"
+	if [ "$PKTS" = "0" ] && [ "$CG_FLOWTABLE" = "2" ]; then
+		CAP_SUMMARY="${CAP_SUMMARY};note=hw_offload_bypasses_tcpdump"
+	fi
 	rm -f "$CAP_TMP"
 fi
 

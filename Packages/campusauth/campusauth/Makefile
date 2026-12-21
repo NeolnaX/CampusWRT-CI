@@ -41,6 +41,7 @@ define Package/campusauth/install
 
 	$(INSTALL_CONF) ./files/etc/config/campusauth $(1)/etc/config/campusauth
 	$(INSTALL_CONF) ./files/etc/campusauth/dogcom.conf $(1)/etc/campusauth/dogcom.conf
+	chmod 0600 $(1)/etc/config/campusauth $(1)/etc/campusauth/dogcom.conf
 	$(INSTALL_BIN) ./files/etc/campusauth/weblogin-custom.sh $(1)/etc/campusauth/weblogin-custom.sh
 	$(INSTALL_BIN) ./files/etc/init.d/campusauth $(1)/etc/init.d/campusauth
 

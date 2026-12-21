@@ -98,6 +98,33 @@ cg_apply_nft_rules() {
 	local q_bypass=" bypass"
 	[ "$nfq_fail_open" = "0" ] && q_bypass=""
 
+	# Helper to format multi-queue nftables expression with 4-tuple symhash (prevents single-core pin on single proxy/CDN IP
+	# while preserving strict per-TCP-connection FIFO ordering for uarf-core's streaming DFA).
+	_cg_nfq_expr() {
+		local spec="$1"
+		local bypass_flag="$2"
+		local flags_kw=""
+		[ -n "$bypass_flag" ] && flags_kw=" flags bypass"
+		case "$spec" in
+			*-*)
+				local q_lo="${spec%-*}" q_hi="${spec#*-}" q_cnt
+				q_cnt=$(( q_hi - q_lo + 1 ))
+				if [ "$q_cnt" -gt 1 ]; then
+					printf 'queue%s to symhash mod %s offset %s' "$flags_kw" "$q_cnt" "$q_lo"
+				else
+					printf 'queue num %s%s' "$q_lo" "$bypass_flag"
+				fi
+				;;
+			*)
+				printf 'queue num %s%s' "$spec" "$bypass_flag"
+				;;
+		esac
+	}
+
+	local pc_q_expr mb_q_expr
+	pc_q_expr="$(_cg_nfq_expr "$pc_q_spec" "$q_bypass")"
+	mb_q_expr="$(_cg_nfq_expr "$mb_q_spec" "$q_bypass")"
+
 	network_flush_cache
 	local lan_dev lan_ip lan_net wan_pc_dev wan_mb_dev wan_pc_ip wan_mb_ip
 	network_get_device lan_dev lan
@@ -108,9 +135,15 @@ cg_apply_nft_rules() {
 
 	local lan_in_expr="\"$lan_dev\""
 	local non_wan_out="{ \"lo\", \"$lan_dev\", \"singtun*\", \"tun*\", \"utun*\", \"wg*\", \"Meta\" }"
+	local pppoe_srv_en="0"
 	if [ "$(uci -q get campusauth.pppoe_srv.enabled)" = "1" ]; then
+		pppoe_srv_en="1"
 		lan_in_expr="{ \"$lan_dev\", \"ppp0\", \"ppp1\", \"ppp2\", \"ppp3\", \"ppp4\", \"ppp5\", \"ppp6\", \"ppp7\" }"
 		non_wan_out="{ \"lo\", \"$lan_dev\", \"ppp0\", \"ppp1\", \"ppp2\", \"ppp3\", \"ppp4\", \"ppp5\", \"ppp6\", \"ppp7\", \"singtun*\", \"tun*\", \"utun*\", \"wg*\", \"Meta\" }"
+	fi
+	local homeproxy_en="0"
+	if [ -x /etc/init.d/homeproxy ] && [ "$(uci -q get homeproxy.config.enabled 2>/dev/null || echo 0)" = "1" ]; then
+		homeproxy_en="1"
 	fi
 
 	network_get_device wan_pc_dev "$wan_pc_iface"
@@ -195,6 +228,39 @@ cg_apply_nft_rules() {
 
 	config_load campusguard
 	config_foreach _cg_collect_client client
+
+	# Also exempt clients rate-limited in CampusQoS from flowtable cg_ft offload so PPE never bypasses br-lan TCX shaping.
+	_cg_collect_qos_client() {
+		local cfg="$1" q_en q_ip q_dl q_ul
+		config_get_bool q_en "$cfg" enabled 1
+		[ "$q_en" = "1" ] || return 0
+		config_get q_ip "$cfg" ip ""
+		config_get q_dl "$cfg" dl_kbps 0
+		config_get q_ul "$cfg" ul_kbps 0
+		printf '%s' "$q_ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || return 0
+		case "$q_dl" in ''|*[!0-9]*) q_dl=0 ;; esac
+		case "$q_ul" in ''|*[!0-9]*) q_ul=0 ;; esac
+		if [ "$q_dl" -gt 0 ] || [ "$q_ul" -gt 0 ]; then
+			case ", $rate_limited_elems," in
+				*", $q_ip,"*) ;;
+				*) rate_limited_elems="$(_cg_append_elem "$rate_limited_elems" "$q_ip")" ;;
+			esac
+		fi
+	}
+	local qos_global_active="0"
+	if [ -f /etc/config/campusqos ] && [ "$(uci -q get campusqos.main.enabled 2>/dev/null || echo 0)" = "1" ]; then
+		local q_gdl q_gul
+		q_gdl="$(uci -q get campusqos.main.dl_mbps 2>/dev/null || echo 0)"
+		q_gul="$(uci -q get campusqos.main.ul_mbps 2>/dev/null || echo 0)"
+		if [ "${q_gdl:-0}" != "0" ] && [ "${q_gdl:-0}" != "0.0" ]; then
+			qos_global_active="1"
+		elif [ "${q_gul:-0}" != "0" ] && [ "${q_gul:-0}" != "0.0" ]; then
+			qos_global_active="1"
+		fi
+		config_load campusqos
+		config_foreach _cg_collect_qos_client client
+		config_load campusguard
+	fi
 
 	# Reload DHCP-learned client classifications if enabled
 	if [ "$dhcp_classify" = "1" ] && [ -f "$CG_DHCP_DB" ]; then
@@ -349,8 +415,8 @@ cg_apply_nft_rules() {
 		echo "    chain prerouting_classify {"
 		echo "        type filter hook prerouting priority mangle - 10; policy accept;"
 		# Block banned LAN clients from WAN egress (IPv4 & IPv6; keeps router LAN & DHCP/NDP reachable)
-		echo "        iifname ${lan_in_expr} ip daddr != { ${lan_ip:-192.168.10.1}, 255.255.255.255 } ip saddr @banned_ips drop"
-		echo "        iifname ${lan_in_expr} meta iiftype ether ip daddr != { ${lan_ip:-192.168.10.1}, 255.255.255.255 } ether saddr @banned_macs drop"
+		echo "        iifname ${lan_in_expr} ip daddr != { ${lan_ip:-192.168.100.1}, 255.255.255.255 } ip saddr @banned_ips drop"
+		echo "        iifname ${lan_in_expr} meta iiftype ether ip daddr != { ${lan_ip:-192.168.100.1}, 255.255.255.255 } ether saddr @banned_macs drop"
 		echo "        iifname ${lan_in_expr} meta iiftype ether ip6 daddr != { fe80::/10, ff02::/16 } ether saddr @banned_macs drop"
 		if [ "$mode" = "dual_split" ]; then
 			echo "        iifname != ${lan_in_expr} return"
@@ -370,9 +436,13 @@ cg_apply_nft_rules() {
 				echo "        ct mark & 0xf0000000 == 0 ip saddr @dhcp_pc_ips ct mark set ct mark & 0x0fffffff | 0x10000000"
 				echo "        ct mark & 0xf0000000 == 0 ip saddr @dhcp_mb_ips ct mark set ct mark & 0x0fffffff | 0x20000000"
 			fi
-			# Priority 4: Fallback original-TTL classification
+			# Priority 4: Fallback original-TTL / IPv6 Hop-Limit classification
 			echo "        ct mark & 0xf0000000 == 0 ip ttl <= $pc_ttl_thresh ct mark set ct mark & 0x0fffffff | 0x20000000"
 			echo "        ct mark & 0xf0000000 == 0 ip ttl > $pc_ttl_thresh ct mark set ct mark & 0x0fffffff | 0x10000000"
+			if [ "$ipv6_guard" = "0" ]; then
+				echo "        ct mark & 0xf0000000 == 0 ip6 daddr != { ::1/128, fc00::/7, fe80::/10, ff00::/8 } ip6 hoplimit <= $pc_ttl_thresh ct mark set ct mark & 0x0fffffff | 0x20000000"
+				echo "        ct mark & 0xf0000000 == 0 ip6 daddr != { ::1/128, fc00::/7, fe80::/10, ff00::/8 } ip6 hoplimit > $pc_ttl_thresh ct mark set ct mark & 0x0fffffff | 0x10000000"
+			fi
 			echo "        meta mark set meta mark & 0x0fffffff | ct mark & 0xf0000000"
 		fi
 		echo "    }"
@@ -410,6 +480,8 @@ cg_apply_nft_rules() {
 		# 4. FORWARD guard: Ban, per-IP rate limits, QUIC/STUN block, TCP/53 & DoT block, IPv6 leak guard, ICMP filter
 		echo "    chain forward_guard {"
 		echo "        type filter hook forward priority filter - 5; policy accept;"
+		# Honor PortalRelay per-client bypass mark (set in campusauth_relay at filter - 10)
+		echo "        meta mark & 0x000fffff == 0x200cf return"
 		echo "        iifname ${lan_in_expr} ip saddr @banned_ips counter drop comment \"cg_ban\""
 		echo "        oifname ${lan_in_expr} ip daddr @banned_ips counter drop comment \"cg_ban\""
 		echo "        iifname ${lan_in_expr} meta iiftype ether ether saddr @banned_macs counter drop comment \"cg_ban\""
@@ -468,7 +540,8 @@ cg_apply_nft_rules() {
 		# Selective Hardware/Software Flow Offload (MTK PPE & Qualcomm qca_ppe compatible)
 		# Only offloads established, UARF-verified non-HTTP (ct mark == 43) or game CDN flows
 		# whose native TTL already matches the egress OS profile (cross-OS & HTTP stay in software).
-		if [ "$use_ft" = "1" ]; then
+		# Skip flowtable offload whenever global CampusQoS shaping is active so br-lan TCX is never bypassed.
+		if [ "$use_ft" = "1" ] && [ "$qos_global_active" != "1" ]; then
 			local ft_rl="" ft_bytes="" ft_tcp_cond=""
 			[ -n "$rate_limited_elems" ] && ft_rl="ip saddr != @rate_limited_ips ip daddr != @rate_limited_ips "
 			[ "$flow_offload_min_bytes" -gt 0 ] && ft_bytes="ct bytes > ${flow_offload_min_bytes} "
@@ -515,9 +588,12 @@ cg_apply_nft_rules() {
 		fi
 		echo "    }"
 
-		# 5. OUTPUT guard: suppress router ICMP redirect/unreachable leaks (preserve PMTUD frag-needed)
+		# 5. OUTPUT guard: suppress router ICMP redirect/unreachable leaks & router-originated STUN probes
 		echo "    chain output_guard {"
 		echo "        type filter hook output priority filter - 5; policy accept;"
+		if [ "$block_stun" = "1" ]; then
+			echo "        oifname != ${non_wan_out} udp dport { 3478, 3479, 5349, 19302 } counter reject comment \"cg_stun\""
+		fi
 		if [ "$icmp_filter" = "1" ]; then
 			echo "        oifname != ${non_wan_out} icmp type destination-unreachable icmp code frag-needed accept"
 			echo "        oifname != ${non_wan_out} icmp type { destination-unreachable, redirect } drop"
@@ -532,8 +608,11 @@ cg_apply_nft_rules() {
 		if [ "$uarf_active" = "1" ] && [ "$need_nfq" = "1" ]; then
 			echo "    chain postrouting_uarf {"
 			echo "        type filter hook postrouting priority mangle - 5; policy accept;"
-			# Bypass fake desync-inject/reorder packets & PortalRelay client bypass marks (preserve upper 12 bits: dual-WAN 0xf0000000 + QoS media 0x01000000)
-			echo "        meta mark & 0x000fffff == 0x200cf meta mark set meta mark & 0xfff00000 counter return comment \"cg_desync_bypass\""
+			# 0x200cf (desync_inject fake low-TTL packets & PortalRelay): bypass NFQUEUE AND keep 0x200cf intact
+			# so postrouting_mangle (priority mangle) ALSO skips TTL/DSCP mutation and clears the low 20-bit mark.
+			echo "        meta mark & 0x000fffff == 0x200cf counter return comment \"cg_desync_bypass\""
+			# 0x200ce (desync_reorder real split TCP halves): skip NFQUEUE re-entry, clear 0x200ce, and continue to postrouting_mangle.
+			echo "        meta mark & 0x000fffff == 0x200ce meta mark set meta mark & 0xfff00000 counter return comment \"cg_desync_bypass\""
 			# Sync eBPF TC fast-path marks while preserving upper 12 bits (dual-WAN + QoS media)
 			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002c ct mark set ct mark & 0xf0000000 | 44 meta mark set meta mark & 0xfff00000 counter return comment \"cg_ebpf_ua\""
 			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002d ct mark set ct mark & 0xf0000000 | 44 meta mark set meta mark & 0xfff00000 counter return comment \"cg_ebpf_ua\""
@@ -543,12 +622,17 @@ cg_apply_nft_rules() {
 				echo "        ct direction reply ip saddr { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15 } return"
 				echo "        ct direction reply ip6 saddr { ::1/128, fc00::/7, fe80::/10, ff00::/8 } return"
 				if [ "$mode" = "dual_split" ] && [ -n "$wan_mb_dev" ]; then
-					echo "        oifname ${lan_in_expr} iifname \"$wan_mb_dev\" fib saddr type != local fib daddr type != local meta l4proto tcp ct direction reply tcp flags & (syn | ack) == (syn | ack) tcp sport != 22 counter queue num ${mb_q_spec}${q_bypass}"
+					echo "        oifname ${lan_in_expr} iifname \"$wan_mb_dev\" fib saddr type != local fib daddr type != local meta l4proto tcp ct direction reply tcp flags & (syn | ack) == (syn | ack) tcp sport != 22 counter ${mb_q_expr}"
 				fi
-				echo "        oifname ${lan_in_expr} fib saddr type != local fib daddr type != local meta l4proto tcp ct direction reply tcp flags & (syn | ack) == (syn | ack) tcp sport != 22 counter queue num ${pc_q_spec}${q_bypass}"
+				echo "        oifname ${lan_in_expr} fib saddr type != local fib daddr type != local meta l4proto tcp ct direction reply tcp flags & (syn | ack) == (syn | ack) tcp sport != 22 counter ${pc_q_expr}"
 			fi
-			# Only inspect LAN-forwarded WAN traffic (exempt router-originated portal/esurfing/weblogin clients & local/TUN/WG/FakeIP/private/multicast)
-			echo "        iifname != ${lan_in_expr} return"
+			# Inspect LAN-forwarded WAN traffic (and HomeProxy/sing-box DIRECT outbound flows marked 0x64 when enabled),
+			# while exempting router-originated portal/esurfing/weblogin clients & local/TUN/WG/FakeIP/private/multicast.
+			if [ "$homeproxy_en" = "1" ]; then
+				echo "        iifname != ${lan_in_expr} meta mark & 0x000000ff != 0x64 return"
+			else
+				echo "        iifname != ${lan_in_expr} return"
+			fi
 			echo "        oifname ${non_wan_out} return"
 			echo "        tcp dport 22 return"
 			echo "        ip daddr { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 255.255.255.255 } return"
@@ -557,45 +641,45 @@ cg_apply_nft_rules() {
 			if [ "$dpi_split" = "1" ]; then
 				echo "        ip daddr @game_cdn_ips counter return comment \"cg_game_cdn\""
 			fi
-			# When Aya eBPF TCX handles L3 IPID/TCP-Win and desync_reorder is off, bypass userspace NFQUEUE
-			# for non-SYN encrypted HTTPS (443) & Riot/Valorant/WeGame XMPP/auth TCP ports (2099, 5222-5223, 8393-8400).
-			# SYN packets still enter uarf-core for TCP Timestamp stripping, while encrypted game/TLS payloads
-			# never risk NFQUEUE jitter or fail-closed drops.
+			# When Aya eBPF TCX handles L3 IPID/TCP-Win on $lan_dev (NOT ppp0..ppp7 or router OUTPUT!) and desync_reorder is off,
+			# bypass userspace NFQUEUE for non-SYN encrypted HTTPS (443) & game XMPP/auth TCP ports.
 			if [ "$per_packet_l3" = "0" ] && [ "$desync_reorder" = "0" ]; then
-				echo "        meta l4proto tcp tcp dport { 443, 2099, 5222, 5223, 8393-8400 } tcp flags & (syn | ack) != syn counter return comment \"cg_enc_bypass\""
+				echo "        iifname \"$lan_dev\" meta l4proto tcp tcp dport { 443, 2099, 5222, 5223, 8393-8400 } tcp flags & (syn | ack) != syn counter return comment \"cg_enc_bypass\""
 			fi
-			# In pure-UA mode (or when eBPF TCX handles L3 IPID), skip confirmed non-HTTP flows (ct mark lower bits == 43)
-			[ "$per_packet_l3" = "0" ] && echo "        meta l4proto tcp ct direction original ct mark & 0x0fffffff == 43 counter return comment \"cg_non_http\""
+			# Skip confirmed non-HTTP flows (ct mark lower bits == 43) ONLY for $lan_dev where uarf-ebpf TCX handles per-packet IPID=0.
+			[ "$per_packet_l3" = "0" ] && echo "        iifname \"$lan_dev\" meta l4proto tcp ct direction original ct mark & 0x0fffffff == 43 counter return comment \"cg_non_http\""
+			# PPPoE-Server (ppp0..ppp7) & HomeProxy DIRECT bypass br-lan TCX: force UDP through NFQUEUE for IPID=0 even when per_packet_l3=0.
+			if [ "$per_packet_l3" = "0" ] && [ "$pppoe_srv_en" = "1" ]; then
+				echo "        iifname { \"ppp0\", \"ppp1\", \"ppp2\", \"ppp3\", \"ppp4\", \"ppp5\", \"ppp6\", \"ppp7\" } meta l4proto udp ct direction original counter ${pc_q_expr} comment \"cg_nfq_pc\""
+			fi
 			if [ "$mode" = "dual_split" ]; then
 				# Match actual egress WAN device (oifname) so failover_policy='fallback' traffic exiting WAN1 gets rewritten to PC UA (never leaking Android UA onto Windows WAN1)
 				if [ -n "$wan_mb_dev" ]; then
-					[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original oifname \"$wan_mb_dev\" counter queue num ${mb_q_spec}${q_bypass} comment \"cg_nfq_mb\""
-					[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original counter queue num ${pc_q_spec}${q_bypass} comment \"cg_nfq_pc\""
-					echo "        meta l4proto tcp ct direction original oifname \"$wan_mb_dev\" counter queue num ${mb_q_spec}${q_bypass} comment \"cg_nfq_mb\""
-					echo "        meta l4proto tcp ct direction original counter queue num ${pc_q_spec}${q_bypass} comment \"cg_nfq_pc\""
+					[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original oifname \"$wan_mb_dev\" counter ${mb_q_expr} comment \"cg_nfq_mb\""
+					[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original counter ${pc_q_expr} comment \"cg_nfq_pc\""
+					echo "        meta l4proto tcp ct direction original oifname \"$wan_mb_dev\" counter ${mb_q_expr} comment \"cg_nfq_mb\""
+					echo "        meta l4proto tcp ct direction original counter ${pc_q_expr} comment \"cg_nfq_pc\""
 				else
-					[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original counter queue num ${pc_q_spec}${q_bypass} comment \"cg_nfq_pc\""
-					echo "        meta l4proto tcp ct direction original counter queue num ${pc_q_spec}${q_bypass} comment \"cg_nfq_pc\""
+					[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original counter ${pc_q_expr} comment \"cg_nfq_pc\""
+					echo "        meta l4proto tcp ct direction original counter ${pc_q_expr} comment \"cg_nfq_pc\""
 				fi
 			else
-				[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original counter queue num ${pc_q_spec}${q_bypass} comment \"cg_nfq_pc\""
-				echo "        meta l4proto tcp ct direction original counter queue num ${pc_q_spec}${q_bypass} comment \"cg_nfq_pc\""
+				[ "$per_packet_l3" = "1" ] && echo "        meta l4proto udp ct direction original counter ${pc_q_expr} comment \"cg_nfq_pc\""
+				echo "        meta l4proto tcp ct direction original counter ${pc_q_expr} comment \"cg_nfq_pc\""
 			fi
 			echo "    }"
 		fi
 
 		# 6. POSTROUTING mangle: DSCP zeroing & per-WAN IPv4 TTL / IPv6 Hop Limit normalization
-		# When selective flowtable (cg_ft) is active, hardware PPE / nf_flow_table decrements LAN client
-		# TTL by 1 (128->127 / 64->63) before postrouting_mangle. Align software-path target TTL to 127/63
-		# whenever cg_ft is active so software and hardware paths share zero TTL variance on the wire.
+		# Keep standard wire TTL 128/64 (never emit suspicious 127/63 router-hop TTLs unless HW PPE offload is active).
 		local pc_wire_ttl=128 mb_wire_ttl=64
-		if [ "$use_ft" = "1" ]; then
+		if [ "$use_ft" = "1" ] && [ "$use_hw_ft" = "1" ] && [ "$qos_global_active" != "1" ]; then
 			pc_wire_ttl=127
 			mb_wire_ttl=63
 		fi
 		echo "    chain postrouting_mangle {"
 		echo "        type filter hook postrouting priority mangle; policy accept;"
-		echo "        meta mark & 0x000fffff == 0x200cf return"
+		echo "        meta mark & 0x000fffff == 0x200cf meta mark set meta mark & 0xfff00000 return"
 		if [ "$dscp_zero" = "1" ]; then
 			echo "        oifname != ${non_wan_out} counter ip dscp set cs0 comment \"cg_dscp\""
 			[ "$ipv6_guard" = "0" ] && echo "        oifname != ${non_wan_out} counter ip6 dscp set cs0 comment \"cg_dscp\""
@@ -618,7 +702,7 @@ cg_apply_nft_rules() {
 			else
 				local eff_ttl="$ttl_value"
 				[ "$mode" = "single_mb" ] && [ "$eff_ttl" = "128" ] && eff_ttl="64"
-				if [ "$use_ft" = "1" ]; then
+				if [ "$use_ft" = "1" ] && [ "$use_hw_ft" = "1" ] && [ "$qos_global_active" != "1" ]; then
 					[ "$eff_ttl" = "128" ] && eff_ttl="127"
 					[ "$eff_ttl" = "64" ] && eff_ttl="63"
 				fi

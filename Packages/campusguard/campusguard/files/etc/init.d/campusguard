@@ -31,6 +31,7 @@ cg_apply_sysctls() {
 			sysctl -qw net.ipv4.ip_local_port_range="32768 60999" 2>/dev/null || true
 			sysctl -qw net.ipv4.tcp_syn_retries=6 2>/dev/null || true
 			sysctl -qw net.ipv4.tcp_rmem="4096 131072 5505024" 2>/dev/null || true
+			sysctl -qw net.ipv4.tcp_ecn=2 2>/dev/null || true
 			;;
 		single_pc|dual_split|*)
 			sysctl -qw net.ipv4.ip_local_port_range="49152 65534" 2>/dev/null || true
@@ -75,6 +76,7 @@ cg_spawn_uarf_instance() {
 	local desync_inject_ttl="${13}"
 	local desync_ports="${14}"
 	local stats_file="${15:-}"
+	local clear_ecn="${16:-0}"
 
 	procd_open_instance "$name"
 	procd_set_param command "$UARF_BIN" -q "$q_start" -n "$q_count" --ttl 0 --bypass-intranet --preserve-mark-mask 0xf0000000
@@ -90,6 +92,7 @@ cg_spawn_uarf_instance() {
 	[ "$ipid_enabled" = "1" ] && procd_append_param command --ipid-zero
 	[ "$tcpts_strip" = "1" ] && procd_append_param command --tcp-ts-clear
 	[ "$tcpwin_norm" = "1" ] && procd_append_param command --tcp-win 65535
+	[ "$clear_ecn" = "1" ] && procd_append_param command --clear-ecn
 	[ "$desync_reorder" = "1" ] && procd_append_param command --desync-reorder
 	if [ "$desync_inject" = "1" ]; then
 		procd_append_param command --desync-inject --desync-inject-ttl "$desync_inject_ttl"
@@ -240,10 +243,32 @@ start_service() {
 		mb_q_spec="${mb_q_start}-$((mb_q_start + 1))"
 	fi
 
-	# When Aya eBPF TCX offload is active, L3 IPID/TCP-TS/TCP-Win normalization runs in kernel space;
-	# avoid forcing all UDP and confirmed non-HTTP TCP flows (ct mark == 43) into userspace NFQUEUE.
+	# Check whether uarf-ebpf TCX/cls_bpf is actually attached on $lan_dev.
+	_cg_ebpf_is_attached() {
+		local dev="$1"
+		local lan_ifidx="" upid fdinfo
+		[ -r "/sys/class/net/${dev}/ifindex" ] && lan_ifidx="$(cat "/sys/class/net/${dev}/ifindex" 2>/dev/null || true)"
+		for upid in $(pidof uarf-core 2>/dev/null || true); do
+			for fdinfo in "/proc/${upid}/fdinfo/"*; do
+				[ -r "$fdinfo" ] || continue
+				if grep -Eq '^link_type:[[:space:]]*tcx[[:space:]]*$' "$fdinfo" 2>/dev/null; then
+					if [ -z "$lan_ifidx" ] || grep -Eq "^ifindex:[[:space:]]*${lan_ifidx}[[:space:]]*$" "$fdinfo" 2>/dev/null; then
+						return 0
+					fi
+				fi
+			done
+		done
+		if command -v tc >/dev/null 2>&1; then
+			tc filter show dev "$dev" ingress 2>/dev/null | grep -qiE 'uarf_tc_fastpath|uarf-ebpf|bpf' && return 0
+		fi
+		return 1
+	}
+
+	# Start fail-closed (per_packet_l3=$ipid_enabled) unless eBPF TCX is already verified attached;
+	# once procd spawns uarf-core, a short post-start reconciler verifies TCX and flips per_packet_l3=0
+	# (or keeps per_packet_l3=$ipid_enabled if TCX fails to attach so IPIDs never leak silently).
 	local per_packet_l3="$ipid_enabled"
-	if [ "$ebpf_offload" = "1" ] && [ -s "$UARF_EBPF_OBJ" ]; then
+	if [ "$ebpf_offload" = "1" ] && [ -s "$UARF_EBPF_OBJ" ] && _cg_ebpf_is_attached "$lan_dev"; then
 		per_packet_l3="0"
 	fi
 
@@ -261,6 +286,10 @@ start_service() {
 	# 6. Launch UARF (NeolnaX/ua2f-rs: Rust NFQUEUE Streaming HTTP DFA + Aya eBPF TCX + DPI Desync)
 	# Only clean up inactive mode's stale stats file so live dashboard never flashes offline on reload.
 	mkdir -p /tmp/campusguard
+	local clear_ecn="0"
+	if [ "$mode" = "single_pc" ] || [ "$mode" = "dual_split" ]; then
+		clear_ecn="1"
+	fi
 	if [ "$uarf_active" = "1" ]; then
 		if [ "$mode" = "dual_split" ]; then
 			rm -f /tmp/campusguard/uarf_stats.json
@@ -270,11 +299,11 @@ start_service() {
 			cg_spawn_uarf_instance "uarf_pc" "$pc_q_start" "$dual_q_cnt" "$ua_mode" "$pc_ua" \
 				"$ebpf_offload" "$lan_dev" "$ipid_enabled" "$tcpts_strip" "$tcpwin_norm" \
 				"$desync_reorder" "$desync_inject" "$desync_inject_ttl" "$desync_ports" \
-				"/tmp/campusguard/uarf_stats_pc.json"
+				"/tmp/campusguard/uarf_stats_pc.json" "$clear_ecn"
 			cg_spawn_uarf_instance "uarf_mb" "$mb_q_start" "$dual_q_cnt" "$ua_mode" "$mb_ua" \
 				"0" "$lan_dev" "$ipid_enabled" "$tcpts_strip" "$tcpwin_norm" \
 				"$desync_reorder" "$desync_inject" "$desync_inject_ttl" "$desync_ports" \
-				"/tmp/campusguard/uarf_stats_mb.json"
+				"/tmp/campusguard/uarf_stats_mb.json" "0"
 		else
 			rm -f /tmp/campusguard/uarf_stats_pc.json /tmp/campusguard/uarf_stats_mb.json
 			local eff_ua="$pc_ua"
@@ -282,7 +311,42 @@ start_service() {
 			cg_spawn_uarf_instance "uarf" "$pc_q_start" "$uarf_queues" "$ua_mode" "$eff_ua" \
 				"$ebpf_offload" "$lan_dev" "$ipid_enabled" "$tcpts_strip" "$tcpwin_norm" \
 				"$desync_reorder" "$desync_inject" "$desync_inject_ttl" "$desync_ports" \
-				"/tmp/campusguard/uarf_stats.json"
+				"/tmp/campusguard/uarf_stats.json" "$clear_ecn"
+		fi
+		# Post-spawn eBPF TCX reconciler: procd starts uarf-core after start_service() returns;
+		# verify actual TCX attachment before relaxing per_packet_l3=0 (fail-closed if attachment fails).
+		if [ "$ebpf_offload" = "1" ] && [ -s "$UARF_EBPF_OBJ" ] && [ "$ipid_enabled" = "1" ]; then
+			local rec_tok="$$.$(date +%s)"
+			printf '%s\n' "$rec_tok" > /tmp/campusguard/ebpf_verify.token
+			(
+				sleep 3
+				[ "$(cat /tmp/campusguard/ebpf_verify.token 2>/dev/null || true)" = "$rec_tok" ] || exit 0
+				local target_l3="$ipid_enabled"
+				local lan_ifidx="" upid fdinfo
+				[ -r "/sys/class/net/${lan_dev}/ifindex" ] && lan_ifidx="$(cat "/sys/class/net/${lan_dev}/ifindex" 2>/dev/null || true)"
+				for upid in $(pidof uarf-core 2>/dev/null || true); do
+					for fdinfo in "/proc/${upid}/fdinfo/"*; do
+						[ -r "$fdinfo" ] || continue
+						if grep -Eq '^link_type:[[:space:]]*tcx[[:space:]]*$' "$fdinfo" 2>/dev/null; then
+							if [ -z "$lan_ifidx" ] || grep -Eq "^ifindex:[[:space:]]*${lan_ifidx}[[:space:]]*$" "$fdinfo" 2>/dev/null; then
+								target_l3="0"
+								break 2
+							fi
+						fi
+					done
+				done
+				if [ "$target_l3" != "0" ] && command -v tc >/dev/null 2>&1; then
+					tc filter show dev "$lan_dev" ingress 2>/dev/null | grep -qiE 'uarf_tc_fastpath|uarf-ebpf|bpf' && target_l3="0"
+				fi
+				if [ "$target_l3" != "$per_packet_l3" ]; then
+					cg_apply_nft_rules \
+						"$mode" "$ttl_enabled" "$ttl_value" "$tracert" "$dscp_zero" "$icmp_filter" \
+						"$dns_hijack" "$dns_block_tcp53" "$ntp_hijack" "$block_quic" "$ipv6_guard" \
+						"$wan_pc_iface" "$wan_mb_iface" "$pc_ttl_thresh" "$ua_enabled" "$pc_q_spec" "$mb_q_spec" \
+						"$dhcp_classify" "$target_l3" "$desync_inject" "$uarf_active" "$dpi_split" "$icmp_drop_low_ttl" "$desync_reorder" \
+						"$flow_offload_mode" "$flow_offload_min_bytes" "$dns_block_httpdns" "$ipv6_nat66" "$block_stun" "$nfq_fail_open"
+				fi
+			) >/dev/null 2>&1 &
 		fi
 	else
 		rm -f /tmp/campusguard/uarf_stats.json /tmp/campusguard/uarf_stats_pc.json /tmp/campusguard/uarf_stats_mb.json

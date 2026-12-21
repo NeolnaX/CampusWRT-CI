@@ -289,14 +289,25 @@ static size_t json_escape(const char *src, char *dst, size_t dst_sz) {
 	return j;
 }
 
+static void secure_zero(void *ptr, size_t len) {
+	volatile unsigned char *p = (volatile unsigned char *)ptr;
+	while (len--) {
+		*p++ = 0;
+	}
+}
+
 int main(int argc, char **argv) {
 	if (argc < 5) {
-		fprintf(stderr, "Usage: %s <token> <username> <password> <ip> [ac_id]\n", argv[0]);
+		fprintf(stderr, "Usage: %s <token> <username> <password|-> <ip> [ac_id] (password '-' reads SRUN_PASS env)\n", argv[0]);
 		return 1;
 	}
 	const char *token = argv[1];
 	const char *user  = argv[2];
 	const char *pass  = argv[3];
+	if (strcmp(pass, "-") == 0) {
+		const char *env_pass = getenv("SRUN_PASS");
+		pass = env_pass ? env_pass : "";
+	}
 	const char *ip    = argv[4];
 	const char *ac_id = (argc >= 6 && argv[5][0] != '\0') ? argv[5] : "1";
 
@@ -346,5 +357,8 @@ int main(int argc, char **argv) {
 	sha1_hex((const uint8_t *)chk_buf, (size_t)clen, chksum);
 
 	printf("%s\t%s\t%s\n", hmd5, info, chksum);
+	secure_zero(p_esc, sizeof(p_esc));
+	secure_zero(json, sizeof(json));
+	secure_zero(chk_buf, sizeof(chk_buf));
 	return 0;
 }

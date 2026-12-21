@@ -16,7 +16,7 @@ log_msg() {
 }
 
 escape_py_str() {
-	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g"
+	printf '%s\n' "$1" | tr -d '\r\n' | sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g"
 }
 
 write_dogcom_conf() {
@@ -40,8 +40,15 @@ write_dogcom_conf() {
 	)
 }
 
+DC_PID=""
+cleanup() {
+	[ -n "${DC_PID:-}" ] && kill "$DC_PID" 2>/dev/null || true
+	[ -n "${CA_TRIM_PID:-}" ] && kill "$CA_TRIM_PID" 2>/dev/null || true
+	rm -f "$TMP_CONF"
+}
 ca_start_log_trimmer "$LOG"
-trap '[ -n "${CA_TRIM_PID:-}" ] && kill "$CA_TRIM_PID" 2>/dev/null || true' EXIT
+trap 'cleanup; exit 0' INT TERM
+trap 'cleanup' EXIT
 
 config_load campusauth
 config_get mode drcom mode "dhcp"
@@ -62,11 +69,17 @@ while true; do
 		fi
 		write_dogcom_conf
 		log_msg "Starting dogcom in DHCP mode (iface=${iface}, ip=${wanip})"
-		dogcom -m dhcp -c "$TMP_CONF" -e >> "$LOG" 2>&1 || true
+		dogcom -m dhcp -c "$TMP_CONF" -e >> "$LOG" 2>&1 &
+		DC_PID=$!
+		wait "$DC_PID" || true
+		DC_PID=""
 	else
 		write_dogcom_conf
 		log_msg "Starting dogcom in PPPoE mode"
-		dogcom -m pppoe -c "$TMP_CONF" -e >> "$LOG" 2>&1 || true
+		dogcom -m pppoe -c "$TMP_CONF" -e >> "$LOG" 2>&1 &
+		DC_PID=$!
+		wait "$DC_PID" || true
+		DC_PID=""
 	fi
 	log_msg "dogcom exited; retrying in 10s..."
 	sleep 10

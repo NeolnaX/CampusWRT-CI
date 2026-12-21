@@ -77,7 +77,9 @@ status_json() {
 	pidof pppoe-server >/dev/null 2>&1 && psrv=1
 	pidof pppoe-relay >/dev/null 2>&1 && prel=1
 	[ -f /tmp/campusauth/portalrelay.state ] && pr=1
-	[ "$(uci -q get network.wan.proto)" = "netkeeper" ] && nk=1
+	local nk_iface
+	nk_iface="$(uci -q get campusauth.netkeeper.iface || echo wan)"
+	[ "$(uci -q get "network.${nk_iface}.proto")" = "netkeeper" ] && nk=1
 
 	local has_mh=0 has_me=0 has_dr=0 has_at=0 has_nk=0 has_srun=0 has_pppoesrv=0 has_pppoerel=0
 	command -v mentohust >/dev/null 2>&1 && has_mh=1
@@ -90,14 +92,17 @@ status_json() {
 	command -v pppoe-relay >/dev/null 2>&1 && has_pppoerel=1
 
 	network_flush_cache
-	local wan_ip="" wan_proto=""
-	network_get_ipaddr wan_ip wan
-	wan_proto="$(uci -q get network.wan.proto || echo none)"
+	local wan_ip="" wan_proto="" wan_ip_esc wan_proto_esc
+	network_get_ipaddr wan_ip "$nk_iface"
+	[ -n "$wan_ip" ] || network_get_ipaddr wan_ip wan
+	wan_proto="$(uci -q get "network.${nk_iface}.proto" || uci -q get network.wan.proto || echo none)"
+	wan_ip_esc="$(printf '%s' "${wan_ip:-none}" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\r\n')"
+	wan_proto_esc="$(printf '%s' "${wan_proto:-none}" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\r\n')"
 
 	cat <<EOF
 {
-  "wan_ip": "${wan_ip:-none}",
-  "wan_proto": "${wan_proto}",
+  "wan_ip": "${wan_ip_esc}",
+  "wan_proto": "${wan_proto_esc}",
   "running": {
     "mentohust": ${mh},
     "minieap": ${me},

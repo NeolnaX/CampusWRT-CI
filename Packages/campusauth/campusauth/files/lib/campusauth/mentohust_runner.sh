@@ -16,8 +16,15 @@ log_msg() {
 	ca_trim_log "$LOG"
 }
 
+MH_PID=""
+cleanup() {
+	[ -n "${MH_PID:-}" ] && kill "$MH_PID" 2>/dev/null || true
+	[ -n "${CA_TRIM_PID:-}" ] && kill "$CA_TRIM_PID" 2>/dev/null || true
+	[ "$ROLE" = "primary" ] && rm -f /tmp/campusauth/8021x_ok
+}
 ca_start_log_trimmer "$LOG"
-trap '[ -n "${CA_TRIM_PID:-}" ] && kill "$CA_TRIM_PID" 2>/dev/null || true' EXIT
+trap 'cleanup; exit 0' INT TERM
+trap 'cleanup' EXIT
 
 config_load campusauth
 if [ "$ROLE" = "secondary" ]; then
@@ -46,6 +53,12 @@ config_get max_fail mentohust max_fail "0"
 config_get version mentohust version "0.00"
 config_get data_dir mentohust data_dir "/etc/mentohust/"
 
+username="$(ca_sanitize_line "$username")"
+password="$(ca_sanitize_line "$password")"
+data_dir="$(ca_sanitize_line "$data_dir")"
+case "$iface" in
+	''|*[!A-Za-z0-9_.-]*) iface="wan" ;;
+esac
 [ -n "$username" ] || { log_msg "ERROR: username is empty"; exit 1; }
 
 if [ "$ROLE" = "secondary" ]; then
@@ -96,11 +109,26 @@ EOF
 	)
 
 	log_msg "Starting mentohust on ${nic} (iface=${iface}, dhcp_mode=${dhcp_mode}, start_mode=${start_mode})"
+	mentohust -C"$CONF" >> "$LOG" 2>&1 &
+	MH_PID=$!
 	if [ "$ROLE" = "primary" ]; then
-		( sleep 5; pidof mentohust >/dev/null 2>&1 && touch /tmp/campusauth/8021x_ok ) &
+		(
+			waited_ok=0
+			while [ "$waited_ok" -lt 20 ]; do
+				kill -0 "$MH_PID" 2>/dev/null || exit 0
+				if tail -n 30 "$LOG" 2>/dev/null | grep -qiE '认证成功|发送心跳包|keep.*alive|authenticated|online'; then
+					touch /tmp/campusauth/8021x_ok
+					exit 0
+				fi
+				sleep 1
+				waited_ok=$((waited_ok + 1))
+			done
+			kill -0 "$MH_PID" 2>/dev/null && touch /tmp/campusauth/8021x_ok
+		) &
 	fi
-	mentohust -C"$CONF" >> "$LOG" 2>&1 || true
-	rm -f /tmp/campusauth/8021x_ok
+	wait "$MH_PID" || true
+	MH_PID=""
+	[ "$ROLE" = "primary" ] && rm -f /tmp/campusauth/8021x_ok
 	log_msg "mentohust exited; retrying in 10s..."
 	sleep 10
 done

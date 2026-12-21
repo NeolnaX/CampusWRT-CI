@@ -5,6 +5,7 @@
 
 . /lib/functions.sh
 . /lib/functions/network.sh
+. /lib/campusauth/common.sh
 
 ONCE=0
 OVERRIDE_IFACE=""
@@ -16,7 +17,7 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
-mkdir -p /tmp/campusauth
+ca_init_runtime
 LOG="/tmp/campusauth/esurfing.log"
 GUID_FILE="/etc/campusauth/esurfing.guid"
 
@@ -161,7 +162,7 @@ if [ "$profile" = "yunnan_pppoe" ]; then
 	prefixed_user="!^B6EA${username}"
 	if [ "$(uci -q get "network.${iface}.proto")" != "pppoe" ] || \
 	   [ "$(uci -q get "network.${iface}.username")" != "$prefixed_user" ]; then
-		/usr/bin/campus-switch-pppoe "$iface" "$prefixed_user" "$password" "pppoe" 20 || true
+		ESURFING_PASS="$password" /usr/bin/campus-switch-pppoe "$iface" "$prefixed_user" "" "pppoe" 20 || true
 		log_msg "Applied Yunnan ESurfing PPPoE prefix (!^B6EA) to ${iface}"
 	fi
 	[ "$ONCE" = "1" ] && exit 0
@@ -175,7 +176,7 @@ if [ "$profile" = "yunnan_dhcp_pppoe" ]; then
 	profile="yunnan_web"
 	do_wispr_login || true
 	prefixed_user="!^B6EA${username}"
-	/usr/bin/campus-switch-pppoe "$iface" "$prefixed_user" "$password" "pppoe" 25 || true
+	ESURFING_PASS="$password" /usr/bin/campus-switch-pppoe "$iface" "$prefixed_user" "" "pppoe" 25 || true
 	[ "$ONCE" = "1" ] && exit 0
 	while true; do sleep "$interval"; done
 fi

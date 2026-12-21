@@ -9,8 +9,11 @@ import { readfile, popen } from 'fs';
 import { cursor } from 'uci';
 
 let _prev_cpu = null;
+let _last_cpu_pct = 0;
 let _nft_cache = null;
 let _nft_cache_ts = 0;
+let _nft_sets_cache = null;
+let _nft_sets_ts = 0;
 
 function read_json_file(path) {
 	const raw = readfile(path);
@@ -44,14 +47,19 @@ function read_cpu_pct() {
 	for (let i = 1; i < length(parts); i++)
 		total += (+parts[i]);
 
-	let pct = 0;
+	let pct = _last_cpu_pct;
 	if (_prev_cpu) {
 		const dt = total - _prev_cpu.total;
 		const di = idle - _prev_cpu.idle;
-		if (dt > 0)
+		// Ignore sub-second multi-tab polling bursts (< 20 jiffies) to avoid 0%/100% quantization spikes.
+		if (dt >= 20) {
 			pct = int(((dt - di) * 1000) / dt + 0.5) / 10;
+			_last_cpu_pct = pct;
+			_prev_cpu = { total, idle };
+		}
+	} else {
+		_prev_cpu = { total, idle };
 	}
-	_prev_cpu = { total, idle };
 	return pct;
 }
 
@@ -117,7 +125,7 @@ function read_nft_stats() {
 		cg_dscp: { p: 0, b: 0 },
 		cg_ttl: { p: 0, b: 0 }
 	};
-	const sets = {
+	const sets = _nft_sets_cache ? { ..._nft_sets_cache } : {
 		dhcp_pc_ips: 0,
 		dhcp_mb_ips: 0,
 		game_cdn_ips: 0,
@@ -128,7 +136,13 @@ function read_nft_stats() {
 		banned_ips: 0
 	};
 
-	const fp = popen('nft -j list table inet campusguard 2>/dev/null');
+	// Use terse (-t) listing on hot 1s polling to skip serializing thousands of dynamic nftset IP elements
+	// inside single-threaded rpcd; refresh full set element counts only once every 15 seconds.
+	const need_sets = !_nft_sets_cache || (now - _nft_sets_ts) >= 15;
+	const nft_cmd = need_sets
+		? 'nft -j list table inet campusguard 2>/dev/null'
+		: 'nft -t -j list table inet campusguard 2>/dev/null';
+	const fp = popen(nft_cmd);
 	if (fp) {
 		const raw = fp.read('all');
 		fp.close();
@@ -137,7 +151,7 @@ function read_nft_stats() {
 				const doc = json(raw);
 				const items = doc?.nftables ?? [];
 				for (let item in items) {
-					if (item.set && item.set.name && exists(sets, item.set.name)) {
+					if (need_sets && item.set && item.set.name && exists(sets, item.set.name)) {
 						sets[item.set.name] = length(item.set.elem ?? []);
 						continue;
 					}
@@ -163,6 +177,10 @@ function read_nft_stats() {
 						counters[tag].p += pkts;
 						counters[tag].b += bytes;
 					}
+				}
+				if (need_sets) {
+					_nft_sets_cache = { ...sets };
+					_nft_sets_ts = now;
 				}
 			} catch (e) {}
 		}

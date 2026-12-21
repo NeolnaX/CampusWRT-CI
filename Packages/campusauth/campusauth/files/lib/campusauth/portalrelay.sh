@@ -6,19 +6,30 @@
 # automatically restores full CampusGuard protection.
 
 . /lib/functions.sh
+. /lib/campusauth/common.sh
 
-mkdir -p /tmp/campusauth
+ca_init_runtime
 STATE_FILE="/tmp/campusauth/portalrelay.state"
 TIMER_PID_FILE="/tmp/campusauth/portalrelay.timer.pid"
+TOKEN_FILE="/tmp/campusauth/portalrelay.token"
+LOCK_FILE="/tmp/campusauth/portalrelay.lock"
 LOG="/tmp/campusauth/portalrelay.log"
 
 log_msg() {
 	printf '%s [portalrelay] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG"
+	ca_trim_log "$LOG"
 }
 
-stop_relay() {
+stop_relay_unlocked() {
+	local expect_tok="${1:-}"
+	if [ -n "$expect_tok" ]; then
+		local cur_tok=""
+		[ -f "$TOKEN_FILE" ] && cur_tok="$(cat "$TOKEN_FILE" 2>/dev/null || true)"
+		[ "$cur_tok" = "$expect_tok" ] || return 0
+	fi
+	rm -f "$TOKEN_FILE"
 	if [ -f "$TIMER_PID_FILE" ]; then
-		kill "$(cat "$TIMER_PID_FILE")" 2>/dev/null || true
+		kill "$(cat "$TIMER_PID_FILE" 2>/dev/null)" 2>/dev/null || true
 		rm -f "$TIMER_PID_FILE"
 	fi
 	if [ -f "$STATE_FILE" ]; then
@@ -37,28 +48,40 @@ stop_relay() {
 	fi
 }
 
+stop_relay() {
+	local expect_tok="${1:-}"
+	lock "$LOCK_FILE"
+	stop_relay_unlocked "$expect_tok"
+	lock -u "$LOCK_FILE"
+}
+
 start_relay() {
 	config_load campusauth
 	local client_ip duration
 	config_get client_ip portalrelay client_ip ""
 	config_get duration portalrelay duration "300"
+	case "$duration" in ''|*[!0-9]*) duration=300 ;; esac
 	[ "$duration" -ge 15 ] 2>/dev/null || duration=300
 
-	# Strict IPv4 validation before emitting nftables syntax
-	if [ -n "$client_ip" ] && ! printf '%s' "$client_ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+	# Strict IPv4 validation (0..255 per octet) before emitting nftables syntax
+	if [ -n "$client_ip" ] && ! ca_valid_ipv4 "$client_ip"; then
 		log_msg "ERROR: invalid client_ip '${client_ip}'; aborting PortalRelay"
 		return 1
 	fi
 
-	stop_relay
+	lock "$LOCK_FILE"
+	stop_relay_unlocked
 
-	local prev_cg
+	local prev_cg tok
 	prev_cg="$(uci -q get campusguard.main.enabled || echo 0)"
+	tok="$$.$(date +%s)"
 
 	if [ -n "$client_ip" ]; then
-		printf '%s\n' "per_client:${client_ip}" > "$STATE_FILE"
-		# Per-client surgical bypass: exempt this LAN IP from DNS hijack, HttpDNS/IPv6 block, UARF NFQUEUE, and forced TTL rewrite
-		nft -f - <<EOF
+		# Per-client surgical bypass: mark 0x200cf at forward (filter - 10) AND postrouting (mangle - 6)
+		# so campusguard forward_guard (filter - 5), postrouting_uarf (mangle - 5), and postrouting_mangle (mangle 0)
+		# all honor the bypass cleanly while preserving upper 12 bits (dual-WAN + QoS media).
+		nft delete table inet campusauth_relay 2>/dev/null || true
+		if ! nft -f - <<EOF
 table inet campusauth_relay {
     chain prerouting_bypass {
         type nat hook prerouting priority dstnat - 40; policy accept;
@@ -66,14 +89,21 @@ table inet campusauth_relay {
     }
     chain forward_bypass {
         type filter hook forward priority filter - 10; policy accept;
-        ip saddr ${client_ip} accept
+        ip saddr ${client_ip} meta mark set meta mark & 0xfff00000 | 0x200cf
+        ip daddr ${client_ip} meta mark set meta mark & 0xfff00000 | 0x200cf
     }
     chain postrouting_bypass {
         type filter hook postrouting priority mangle - 6; policy accept;
-        ip saddr ${client_ip} meta mark set meta mark & 0xf0000000 | 0x200cf
+        ip saddr ${client_ip} meta mark set meta mark & 0xfff00000 | 0x200cf
     }
 }
 EOF
+		then
+			log_msg "ERROR: failed to load campusauth_relay nftables table for ${client_ip}"
+			lock -u "$LOCK_FILE"
+			return 1
+		fi
+		printf '%s\n' "per_client:${client_ip}" > "$STATE_FILE"
 		log_msg "PortalRelay active for client ${client_ip} (auto-revert in ${duration}s)"
 	else
 		# Full-LAN temporary pause of CampusGuard during initial portal popup (zero flash wear)
@@ -86,17 +116,20 @@ EOF
 		log_msg "PortalRelay full-LAN captive-portal window active (auto-revert in ${duration}s)"
 	fi
 
-	# Background auto-revert watchdog
+	printf '%s\n' "$tok" > "$TOKEN_FILE"
+	# Background auto-revert watchdog bound to generation token so stale timers never kill newer windows
 	(
 		sleep "$duration"
-		/lib/campusauth/portalrelay.sh stop >/dev/null 2>&1
+		/lib/campusauth/portalrelay.sh stop-token "$tok" >/dev/null 2>&1
 	) &
 	echo "$!" > "$TIMER_PID_FILE"
+	lock -u "$LOCK_FILE"
 }
 
 case "${1:-status}" in
-	start)  start_relay ;;
-	stop)   stop_relay ;;
+	start)      start_relay ;;
+	stop)       stop_relay ;;
+	stop-token) stop_relay "${2:-}" ;;
 	status)
 		if [ -f "$STATE_FILE" ]; then
 			echo "active"

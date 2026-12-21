@@ -287,22 +287,37 @@ cg_refresh_policy_routes() {
 	ip -4 route flush table "$pc_table" 2>/dev/null || true
 	ip -4 route flush table "$mb_table" 2>/dev/null || true
 
-	if [ -n "$pc_dev" ] && [ -n "$pc_gw" ]; then
+	_cg_is_p2p_dev() {
+		case "$1" in
+			ppp*|pppoe-*|l2tp-*|wg*) return 0 ;;
+			*) return 1 ;;
+		esac
+	}
+
+	if [ -n "$pc_dev" ] && { [ -n "$pc_gw" ] || _cg_is_p2p_dev "$pc_dev"; }; then
 		[ -n "$lan_net" ] && ip -4 route replace "$lan_net" dev "$lan_dev" table "$pc_table" 2>/dev/null || true
 		local pc_net
 		pc_net="$(ip -4 route show dev "$pc_dev" proto kernel scope link 2>/dev/null | awk '{print $1; exit}')"
 		[ -n "$pc_net" ] && ip -4 route replace "$pc_net" dev "$pc_dev" table "$pc_table" 2>/dev/null || true
-		ip -4 route replace default via "$pc_gw" dev "$pc_dev" table "$pc_table" 2>/dev/null || true
+		if [ -n "$pc_gw" ]; then
+			ip -4 route replace default via "$pc_gw" dev "$pc_dev" table "$pc_table" 2>/dev/null || true
+		else
+			ip -4 route replace default dev "$pc_dev" table "$pc_table" 2>/dev/null || true
+		fi
 		ip -4 rule add fwmark 0x10000000/0xf0000000 lookup "$pc_table" pref 100
 		[ -n "$pc_ip" ] && ip -4 rule add from "$pc_ip" lookup "$pc_table" pref 110
 	fi
 
-	if [ -n "$mb_dev" ] && [ -n "$mb_gw" ]; then
+	if [ -n "$mb_dev" ] && { [ -n "$mb_gw" ] || _cg_is_p2p_dev "$mb_dev"; }; then
 		[ -n "$lan_net" ] && ip -4 route replace "$lan_net" dev "$lan_dev" table "$mb_table" 2>/dev/null || true
 		local mb_net
 		mb_net="$(ip -4 route show dev "$mb_dev" proto kernel scope link 2>/dev/null | awk '{print $1; exit}')"
 		[ -n "$mb_net" ] && ip -4 route replace "$mb_net" dev "$mb_dev" table "$mb_table" 2>/dev/null || true
-		ip -4 route replace default via "$mb_gw" dev "$mb_dev" table "$mb_table" 2>/dev/null || true
+		if [ -n "$mb_gw" ]; then
+			ip -4 route replace default via "$mb_gw" dev "$mb_dev" table "$mb_table" 2>/dev/null || true
+		else
+			ip -4 route replace default dev "$mb_dev" table "$mb_table" 2>/dev/null || true
+		fi
 		ip -4 rule add fwmark 0x20000000/0xf0000000 lookup "$mb_table" pref 101
 		[ -n "$mb_ip" ] && ip -4 rule add from "$mb_ip" lookup "$mb_table" pref 111
 	elif [ "$failover" = "strict" ]; then

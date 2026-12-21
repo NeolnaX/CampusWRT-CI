@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Scheduled / Manual Campus Network Reconnect & Re-Auth (auto_ifup equivalent)
 
-mkdir -p /tmp/campusauth
+. /lib/campusauth/common.sh
+ca_init_runtime
 LOG="/tmp/campusauth/watchdog.log"
 
 log_msg() {

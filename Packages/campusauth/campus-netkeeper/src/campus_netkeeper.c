@@ -272,6 +272,7 @@ int main(int argc, char **argv) {
 
 extern char user[MAXNAMELEN];
 extern char passwd[MAXSECRETLEN];
+extern char our_name[MAXNAMELEN];
 
 char pppd_version[] = PPPD_VERSION;
 
@@ -299,22 +300,21 @@ static int nk_check(void) {
 	return 1;
 }
 
-static void nk_load_passfile(void) {
-	if (opt_passfile[0] == '\0') return;
+static int nk_read_passfile(char *out, size_t out_sz) {
+	if (opt_passfile[0] == '\0' || !out || out_sz == 0) return 0;
 	FILE *fp = fopen(opt_passfile, "r");
-	if (!fp) return;
-	char buf[MAXSECRETLEN] = {0};
-	if (fgets(buf, sizeof(buf), fp)) {
-		size_t n = strcspn(buf, "\r\n");
-		buf[n] = '\0';
-		strncpy(passwd, buf, MAXSECRETLEN - 1);
-		passwd[MAXSECRETLEN - 1] = '\0';
+	if (!fp) return 0;
+	int ok = 0;
+	if (fgets(out, (int)out_sz, fp)) {
+		size_t n = strcspn(out, "\r\n");
+		out[n] = '\0';
+		ok = (out[0] != '\0');
 	}
 	fclose(fp);
+	return ok;
 }
 
 static void nk_fill_credentials(char *u, char *p, const char *proto_tag) {
-	nk_load_passfile();
 	const char *base_user = (opt_rawuser[0] != '\0') ? opt_rawuser : (u && u[0] ? u : user);
 	const char *radius = opt_radius;
 	char prefix1 = '\n';
@@ -342,10 +342,23 @@ static void nk_fill_credentials(char *u, char *p, const char *proto_tag) {
 	}
 	strncpy(user, pin, MAXNAMELEN - 1);
 	user[MAXNAMELEN - 1] = '\0';
+	/* pppd 2.5+ CHAP caches cs->name = our_name in chap_auth_with_peer() before
+	 * chap_passwd_hook() runs; update our_name in-place so CHAP_RESPONSE sends the dynamic PIN. */
+	strncpy(our_name, pin, MAXNAMELEN - 1);
+	our_name[MAXNAMELEN - 1] = '\0';
 
-	if (p && passwd[0] != '\0') {
-		strncpy(p, passwd, MAXSECRETLEN - 1);
-		p[MAXSECRETLEN - 1] = '\0';
+	/* Write passfile password ONLY into callback buffer `p` (never global `passwd`),
+	 * because pppd 2.5+ auth.c skips chap_passwd_hook on re-challenges if global passwd[0] != 0. */
+	if (p) {
+		char passbuf[MAXSECRETLEN] = {0};
+		if (nk_read_passfile(passbuf, sizeof(passbuf))) {
+			strncpy(p, passbuf, MAXSECRETLEN - 1);
+			p[MAXSECRETLEN - 1] = '\0';
+		} else if (passwd[0] != '\0') {
+			strncpy(p, passwd, MAXSECRETLEN - 1);
+			p[MAXSECRETLEN - 1] = '\0';
+		}
+		memset(passbuf, 0, sizeof(passbuf));
 	}
 
 	info("campus_netkeeper: generated %s PIN for province=%s (len=%zu)", proto_tag, opt_province, strlen(pin));

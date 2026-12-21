@@ -73,7 +73,7 @@ fi
 [ "$interval" -ge 10 ] 2>/dev/null || interval=60
 
 url_encode() {
-	awk '
+	LC_ALL=C awk '
 	BEGIN {
 		for (i = 1; i <= 255; i++) ord[sprintf("%c", i)] = i
 	}
@@ -150,12 +150,12 @@ do_srun4k_login() {
 		return 1
 	fi
 
-	# Auto-extract ac_id from portal redirect query if present
-	local redir_ac
-	redir_ac="$(printf '%s' "${QUERY}&${base_url#*?}" | sed -n 's/.*\(?:^\|&\)ac_id=\([0-9][0-9]*\).*/\1/p' | head -n 1)"
-	if [ -z "$redir_ac" ]; then
-		redir_ac="$(printf '%s' "$QUERY" | tr '&' '\n' | sed -n 's/^ac_id=\([0-9][0-9]*\)$/\1/p' | head -n 1)"
-	fi
+	# Auto-extract ac_id from portal redirect query or base_url query using POSIX BRE
+	local redir_ac url_q=""
+	case "$base_url" in
+		*\?*) url_q="${base_url#*\?}" ;;
+	esac
+	redir_ac="$(printf '%s&%s\n' "$QUERY" "$url_q" | tr '&?' '\n\n' | sed -n 's/^ac_id=\([0-9][0-9]*\)$/\1/p' | head -n 1)"
 	[ -n "$redir_ac" ] && ac_id="$redir_ac"
 	[ -n "$ac_id" ] || ac_id="1"
 
@@ -184,7 +184,7 @@ do_srun4k_login() {
 	case "$ua" in
 		*Android*|*Mobile*) os_name="Android"; dev_name="Linux" ;;
 	esac
-	signed="$(campus-srun-sign "$token" "$username" "$password" "$srv_ip" "$ac_id" 2>/dev/null)" || return 1
+	signed="$(SRUN_PASS="$password" campus-srun-sign "$token" "$username" "-" "$srv_ip" "$ac_id" 2>/dev/null)" || return 1
 	hmd5="$(printf '%s' "$signed" | awk -F '\t' '{print $1}')"
 	info="$(printf '%s' "$signed" | awk -F '\t' '{print $2}')"
 	chksum="$(printf '%s' "$signed" | awk -F '\t' '{print $3}')"
@@ -239,6 +239,7 @@ do_login() {
 
 	log_msg "Triggering login (preset=${preset}, iface=${iface}, dev=${WAN_DEV}, ip=${WAN_IP}, probe=${code}, query_len=${#QUERY})"
 
+	local lcode=""
 	case "$preset" in
 		custom_script)
 			if [ -x "$custom_script" ]; then
@@ -257,8 +258,12 @@ do_login() {
 			tpl="$login_url"
 			[ -n "$tpl" ] || tpl='http://10.0.0.1/drcom/login?callback=dr1003&DDDDD={{USER}}&upass={{PASS}}&0MKKey=123456&R1=0&R3=0&R6=0&para=00&v6ip='
 			target="$(render_tpl "$tpl")"
-			curl -s --interface "$WAN_DEV" -m 10 -A "$ua" -o "$resp" "$target" 2>/dev/null || return 1
-			log_msg "Dr.COM Web response: $(head -c 160 "$resp" | tr '\r\n' ' ')"
+			lcode="$(curl -s --interface "$WAN_DEV" -m 10 -A "$ua" -o "$resp" -w '%{http_code}' "$target" 2>/dev/null || echo 000)"
+			log_msg "Dr.COM Web response (HTTP ${lcode}): $(head -c 160 "$resp" | tr '\r\n' ' ')"
+			case "$lcode" in 2??|3??) ;; *) return 1 ;; esac
+			if grep -qiE '"result"[[:space:]]*:[[:space:]]*0|"ret_code"[[:space:]]*:[[:space:]]*[^0]|password error|认证失败|密码错误' "$resp" 2>/dev/null; then
+				return 1
+			fi
 			;;
 		ruijie_eportal)
 			local target dtpl data
@@ -266,8 +271,12 @@ do_login() {
 			dtpl="$post_data"
 			[ -n "$dtpl" ] || dtpl='userId={{USER}}&password={{PASS}}&service=&queryString={{QUERY_ENC}}&operatorPwd=&operatorUserId=&validcode=&passwordEncrypt=false'
 			data="$(render_tpl "$dtpl")"
-			curl -s --interface "$WAN_DEV" -m 10 -A "$ua" -X POST -d "$data" -o "$resp" "$target" 2>/dev/null || return 1
-			log_msg "Ruijie ePortal response: $(head -c 160 "$resp" | tr '\r\n' ' ')"
+			lcode="$(curl -s --interface "$WAN_DEV" -m 10 -A "$ua" -X POST -d "$data" -o "$resp" -w '%{http_code}' "$target" 2>/dev/null || echo 000)"
+			log_msg "Ruijie ePortal response (HTTP ${lcode}): $(head -c 160 "$resp" | tr '\r\n' ' ')"
+			case "$lcode" in 2??|3??) ;; *) return 1 ;; esac
+			if grep -qiE '"result"[[:space:]]*:[[:space:]]*"fail"|password error|认证失败|密码错误' "$resp" 2>/dev/null; then
+				return 1
+			fi
 			;;
 		srun4k)
 			do_srun4k_login "$login_url" "$resp"
@@ -279,8 +288,12 @@ do_login() {
 			dtpl="$post_data"
 			[ -n "$dtpl" ] || dtpl='action=login&username={{USER}}&password={{PASS}}&ac_id=1&ip={{WAN_IP}}'
 			data="$(render_tpl "$dtpl")"
-			curl -s --interface "$WAN_DEV" -m 10 -A "$ua" -X POST -d "$data" -o "$resp" "$target" 2>/dev/null || return 1
-			log_msg "Srun Portal response: $(head -c 160 "$resp" | tr '\r\n' ' ')"
+			lcode="$(curl -s --interface "$WAN_DEV" -m 10 -A "$ua" -X POST -d "$data" -o "$resp" -w '%{http_code}' "$target" 2>/dev/null || echo 000)"
+			log_msg "Srun Portal response (HTTP ${lcode}): $(head -c 160 "$resp" | tr '\r\n' ' ')"
+			case "$lcode" in 2??|3??) ;; *) return 1 ;; esac
+			if grep -qiE '"error"[[:space:]]*:[[:space:]]*"[^o]|password error|认证失败|密码错误' "$resp" 2>/dev/null; then
+				return 1
+			fi
 			;;
 		wispr)
 			/lib/campusauth/esurfing_runner.sh --once --iface "$iface"
@@ -291,15 +304,17 @@ do_login() {
 			target="$(render_tpl "$login_url")"
 			data="$(render_tpl "$post_data")"
 			[ -n "$target" ] || { log_msg "ERROR: login_url is empty"; return 1; }
-			curl -s --interface "$WAN_DEV" -m 10 -A "$ua" ${extra_headers:+-H "$extra_headers"} -X POST -d "$data" -o "$resp" "$target" 2>/dev/null || return 1
-			log_msg "POST login response: $(head -c 160 "$resp" | tr '\r\n' ' ')"
+			lcode="$(curl -s --interface "$WAN_DEV" -m 10 -A "$ua" ${extra_headers:+-H "$extra_headers"} -X POST -d "$data" -o "$resp" -w '%{http_code}' "$target" 2>/dev/null || echo 000)"
+			log_msg "POST login response (HTTP ${lcode}): $(head -c 160 "$resp" | tr '\r\n' ' ')"
+			case "$lcode" in 2??|3??) ;; *) return 1 ;; esac
 			;;
 		generic_get|*)
 			local target
 			target="$(render_tpl "$login_url")"
 			[ -n "$target" ] || { log_msg "ERROR: login_url is empty"; return 1; }
-			curl -s --interface "$WAN_DEV" -m 10 -A "$ua" ${extra_headers:+-H "$extra_headers"} -o "$resp" "$target" 2>/dev/null || return 1
-			log_msg "GET login response: $(head -c 160 "$resp" | tr '\r\n' ' ')"
+			lcode="$(curl -s --interface "$WAN_DEV" -m 10 -A "$ua" ${extra_headers:+-H "$extra_headers"} -o "$resp" -w '%{http_code}' "$target" 2>/dev/null || echo 000)"
+			log_msg "GET login response (HTTP ${lcode}): $(head -c 160 "$resp" | tr '\r\n' ' ')"
+			case "$lcode" in 2??|3??) ;; *) return 1 ;; esac
 			;;
 	esac
 	return 0

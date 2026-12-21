@@ -36,11 +36,6 @@ cg_apply_dns_rules() {
 		changed_dhcp=1
 	fi
 
-	# Export DHCP Option 55 (DNSMASQ_REQUESTED_OPTIONS) to hotplug classifier for Apple Private Wi-Fi detection
-	if [ "$(uci -q get dhcp.@dnsmasq[0].extra_dhcp_script_vars)" != "1" ]; then
-		uci -q set dhcp.@dnsmasq[0].extra_dhcp_script_vars='1' || true
-	fi
-
 	local eff_filter_aaaa="$filter_aaaa"
 	if [ "$ipv6_guard" = "0" ] && [ "$ipv6_nat66" = "1" ]; then
 		eff_filter_aaaa="0"
@@ -153,6 +148,7 @@ EOF
 
 			local doh_changed=0
 			if [ ! -f /etc/config/https-dns-proxy ] || ! cmp -s "$doh_tmp" /etc/config/https-dns-proxy; then
+				rm -f /tmp/.uci/https-dns-proxy
 				mv -f "$doh_tmp" /etc/config/https-dns-proxy
 				doh_changed=1
 			else

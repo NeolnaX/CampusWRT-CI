@@ -5,9 +5,28 @@
 #   ACTION (add|update|remove), IPADDR, MACADDR, HOSTNAME, DNSMASQ_VENDOR_CLASS
 
 [ -n "$IPADDR" ] || exit 0
-case "$IPADDR" in
-	*:* ) exit 0 ;; # IPv4 only
-esac
+# Strict IPv4 validation (4 decimal octets 0..255) before passing to nft or awk
+_cg_valid_ipv4() {
+	local ip="$1" o1 o2 o3 o4
+	case "$ip" in
+		*[!0-9.]*|""|.*|*.|*..*) return 1 ;;
+	esac
+	IFS='.' read -r o1 o2 o3 o4 <<EOF
+$ip
+EOF
+	[ -n "$o1" ] && [ -n "$o2" ] && [ -n "$o3" ] && [ -n "$o4" ] || return 1
+	case "${ip#*.}" in
+		*.*.*.*) return 1 ;;
+	esac
+	for o in "$o1" "$o2" "$o3" "$o4"; do
+		[ "$o" -ge 0 ] 2>/dev/null && [ "$o" -le 255 ] 2>/dev/null || return 1
+	done
+	return 0
+}
+_cg_valid_ipv4 "$IPADDR" || exit 0
+if [ -n "${MACADDR:-}" ]; then
+	printf '%s' "$MACADDR" | grep -qE '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$' || MACADDR=""
+fi
 
 DB_DIR="/tmp/campusguard"
 DB_FILE="${DB_DIR}/dhcp_clients.tsv"
@@ -73,13 +92,22 @@ sanitize_field() {
 lock "$LOCK_FILE"
 
 stale_ips=""
+prev_vendor=""
+prev_cls=""
 tmp="${DB_FILE}.tmp.$$"
 if [ -f "$DB_FILE" ]; then
 	if [ -n "${MACADDR:-}" ]; then
-		stale_ips="$(awk -F '\t' -v ip="$IPADDR" -v mac="$(printf '%s' "$MACADDR" | tr 'A-Z' 'a-z')" '$1 != ip && tolower($2) == mac { print $1 }' "$DB_FILE" 2>/dev/null || true)"
-		awk -F '\t' -v ip="$IPADDR" -v mac="$(printf '%s' "$MACADDR" | tr 'A-Z' 'a-z')" '$1 != ip && tolower($2) != mac { print }' "$DB_FILE" > "$tmp" 2>/dev/null || : > "$tmp"
+		mac_lc="$(printf '%s' "$MACADDR" | tr 'A-Z' 'a-z')"
+		prev_row="$(awk -F '\t' -v ip="$IPADDR" -v mac="$mac_lc" '($1 == ip || tolower($2) == mac) { print $4 "\t" $5; exit }' "$DB_FILE" 2>/dev/null || true)"
+		stale_ips="$(awk -F '\t' -v ip="$IPADDR" -v mac="$mac_lc" '$1 != ip && tolower($2) == mac { print $1 }' "$DB_FILE" 2>/dev/null || true)"
+		awk -F '\t' -v ip="$IPADDR" -v mac="$mac_lc" '$1 != ip && tolower($2) != mac { print }' "$DB_FILE" > "$tmp" 2>/dev/null || : > "$tmp"
 	else
+		prev_row="$(awk -F '\t' -v ip="$IPADDR" '$1 == ip { print $4 "\t" $5; exit }' "$DB_FILE" 2>/dev/null || true)"
 		awk -F '\t' -v ip="$IPADDR" '$1 != ip { print }' "$DB_FILE" > "$tmp" 2>/dev/null || : > "$tmp"
+	fi
+	if [ -n "$prev_row" ]; then
+		prev_vendor="${prev_row%%	*}"
+		prev_cls="${prev_row#*	}"
 	fi
 else
 	: > "$tmp"
@@ -91,7 +119,22 @@ if [ "$ACTION" != "remove" ] && [ "$ACTION" != "del" ]; then
 	mac_s="$(sanitize_field "${MACADDR:-}")"
 	host_s="$(sanitize_field "${HOSTNAME:-}")"
 	vendor_s="$(sanitize_field "${DNSMASQ_VENDOR_CLASS:-}")"
+	# dnsmasq restart emits ACTION=update (old) from dhcp.leases with empty Option 60 / Option 55:
+	# preserve previously captured vendor class and non-unknown classification instead of wiping it!
+	if [ -z "$vendor_s" ] && [ -n "$prev_vendor" ]; then
+		vendor_s="$prev_vendor"
+	fi
+	if [ "$cls" = "unknown" ] && [ -z "${DNSMASQ_VENDOR_CLASS:-}" ] && [ -z "${DNSMASQ_REQUESTED_OPTIONS:-}" ]; then
+		case "$prev_cls" in
+			pc|mobile) cls="$prev_cls" ;;
+		esac
+	fi
 	printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$IPADDR" "$mac_s" "$host_s" "$vendor_s" "$cls" "$(date +%s)" >> "$tmp"
+fi
+
+# Cap runtime table to 512 most-recent entries to prevent unbounded /tmp growth under DHCP flood.
+if [ "$(wc -l < "$tmp" 2>/dev/null || echo 0)" -gt 512 ]; then
+	tail -n 512 "$tmp" > "${tmp}.cap" && mv -f "${tmp}.cap" "$tmp"
 fi
 
 mv -f "$tmp" "$DB_FILE"

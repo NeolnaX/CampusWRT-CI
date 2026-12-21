@@ -3,14 +3,15 @@
 # Yunnan Campus Helper: Switch WAN interface to PPPoE (or NetKeeper) with credentials
 
 . /lib/functions/network.sh
+. /lib/campusauth/common.sh
 
 IFACE="${1:-wan}"
 USER="${2:-}"
-PASS="${3:-}"
+PASS="${ESURFING_PASS:-${3:-}}"
 PROTO="${4:-pppoe}"
 TIMEOUT="${5:-25}"
 
-mkdir -p /tmp/campusauth
+ca_init_runtime
 LOG="/tmp/campusauth/esurfing.log"
 
 log_msg() {

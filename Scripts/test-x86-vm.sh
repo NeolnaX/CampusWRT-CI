@@ -938,6 +938,8 @@ noresolv = sys.argv[4].strip()
 assert st.get("running") is True, f"qos-core not running: {st}"
 assert "ecn_enabled" in st.get("config", {}), f"missing ecn_enabled: {st}"
 assert "media_pkts" in st.get("tiers", {}), f"missing P1-Media tier: {st}"
+bad_ips = [c.get("ip") for c in st.get("clients", []) if not str(c.get("ip", "")).startswith("192.168.100.")]
+assert not bad_ips, f"non-LAN IPs leaked into QoS client stats: {bad_ips}"
 assert sr.get("ok") is True and sr.get("priority") == "gaming", f"set_client failed: {sr}"
 assert live_cnt >= 2, f"cg_live_cdn rules missing: {live_cnt}"
 assert noresolv == "1", f"integrated DoH did not set noresolv=1: {noresolv}"
@@ -1024,13 +1026,14 @@ uci commit campusguard
 sleep 3
 ORIG_UA="SecretLaptopUA/9.9 (CustomOS; DeviceID=12345)"
 DESYNC_RESP="$(ip netns exec ns_cg_mb curl -s --max-time 6 -A "$ORIG_UA" http://203.0.113.10/desync-f || true)"
-echo "UARF f_fill + DPI Desync response: $DESYNC_RESP"
+SEQADJ_WARNS="$(vm_ssh "dmesg | grep -ciE 'nf_ct_seqadj|nfct_seqadj_ext_add' || echo 0" | tr -d '\r')"
+echo "UARF f_fill + DPI Desync response: $DESYNC_RESP (seqadj_warns=$SEQADJ_WARNS)"
 vm_ssh "uci set campusguard.main.ua_mode='custom'; uci set campusguard.main.desync_reorder='0'; uci set campusguard.main.desync_inject='0'; uci commit campusguard" >/dev/null 2>&1
 EXPECTED_F="$(printf '%45s' '' | tr ' ' 'F')"
-if echo "$DESYNC_RESP" | grep -q "\"user_agent\": \"${EXPECTED_F}\""; then
-	pass "UARF equal-length 'F'-fill (45B exact) + DPI Desync (reorder & low-TTL inject) live HTTP verified"
+if echo "$DESYNC_RESP" | grep -q "\"user_agent\": \"${EXPECTED_F}\"" && [ "${SEQADJ_WARNS:-1}" = "0" ]; then
+	pass "UARF equal-length 'F'-fill (45B exact) + DPI Desync (reorder & low-TTL inject, 0 seqadj warnings) verified"
 else
-	fail "UARF f_fill + DPI Desync check failed (got: $DESYNC_RESP)"
+	fail "UARF f_fill + DPI Desync check failed (seqadj_warns=$SEQADJ_WARNS, got: $DESYNC_RESP)"
 fi
 
 echo ""

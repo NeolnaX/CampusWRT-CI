@@ -2,9 +2,7 @@
 # SPDX-License-Identifier: MIT
 # rpcd ubus backend for luci-app-campusauth
 
-json_escape() {
-	sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/\\t/g' -e ':a;N;$!ba;s/\n/\\n/g' -e 's/\r//g'
-}
+. /usr/share/libubox/jshn.sh
 
 resolve_allowed_file() {
 	case "$1" in
@@ -30,8 +28,11 @@ case "$1" in
 					mentohust1|mentohust2|minieap|drcom|atclient|esurfing|weblogin|weblogin2|portalrelay|watchdog|pppoe) ;;
 					*) name="weblogin" ;;
 				esac
-				txt="$(/usr/bin/campusauth-ctl log "$name" | json_escape)"
-				printf '{"name":"%s","log":"%s"}\n' "$name" "$txt"
+				txt="$(/usr/bin/campusauth-ctl log "$name" | tr -d '\000-\010\013\014\016-\037')"
+				json_init
+				json_add_string "name" "$name"
+				json_add_string "log" "$txt"
+				json_dump
 				;;
 			reload)
 				/etc/init.d/campusauth reload >/dev/null 2>&1
@@ -87,8 +88,12 @@ case "$1" in
 				tgt="$(printf '%s' "$input" | jsonfilter -e '@.target' 2>/dev/null || echo dogcom)"
 				path="$(resolve_allowed_file "$tgt")"
 				if [ -n "$path" ] && [ -f "$path" ]; then
-					txt="$(cat "$path" | json_escape)"
-					printf '{"ok":true,"path":"%s","content":"%s"}\n' "$path" "$txt"
+					txt="$(tr -d '\000-\010\013\014\016-\037' < "$path")"
+					json_init
+					json_add_boolean "ok" 1
+					json_add_string "path" "$path"
+					json_add_string "content" "$txt"
+					json_dump
 				else
 					echo '{"ok":false,"content":""}'
 				fi
@@ -99,10 +104,16 @@ case "$1" in
 				path="$(resolve_allowed_file "$tgt")"
 				if [ -n "$path" ]; then
 					mkdir -p "$(dirname "$path")"
-					printf '%s' "$input" | jsonfilter -e '@.content' > "$path" 2>/dev/null
-					[ "$tgt" = "dogcom" ] && chmod 600 "$path"
-					[ "$tgt" = "weblogin" ] && chmod 700 "$path"
-					echo '{"ok":true}'
+					tmp="${path}.tmp.$$"
+					if ( umask 077 && printf '%s' "$input" | jsonfilter -e '@.content' > "$tmp" 2>/dev/null ); then
+						[ "$tgt" = "dogcom" ] && chmod 600 "$tmp"
+						[ "$tgt" = "weblogin" ] && chmod 700 "$tmp"
+						mv -f "$tmp" "$path"
+						echo '{"ok":true}'
+					else
+						rm -f "$tmp"
+						echo '{"ok":false}'
+					fi
 				else
 					echo '{"ok":false}'
 				fi

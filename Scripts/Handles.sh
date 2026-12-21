@@ -41,8 +41,10 @@ for DIALER_MK in \
 	if [ -f "$DIALER_MK" ]; then
 		echo "=== Normalizing & hardening C flags for $DIALER_MK ==="
 		sed -i 's/\r$//' "$DIALER_MK"
-		if ! grep -q 'TARGET_CFLAGS += -Wno-error' "$DIALER_MK"; then
-			sed -i '/include \$(INCLUDE_DIR)\/package.mk/a TARGET_CFLAGS += -Wno-error -Wno-implicit-function-declaration -Wno-incompatible-pointer-types' "$DIALER_MK"
+		# Keep -Werror=implicit-function-declaration active so 64-bit LP64 pointer-truncation bugs
+		# fail loudly at compile time instead of segfaulting at runtime; only relax benign legacy C99 warnings.
+		if ! grep -q 'TARGET_CFLAGS += -D_GNU_SOURCE' "$DIALER_MK"; then
+			sed -i '/include \$(INCLUDE_DIR)\/package.mk/a TARGET_CFLAGS += -D_GNU_SOURCE -Wno-error=deprecated-declarations -Wno-error=format-truncation -Wno-error=pointer-sign -Wno-error=incompatible-pointer-types -Werror=implicit-function-declaration' "$DIALER_MK"
 		fi
 	fi
 done

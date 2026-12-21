@@ -97,25 +97,31 @@ if [ "$INTERFACE" = "$wan_pc" ] || [ "$INTERFACE" = "$wan_mb" ]; then
 		mb_q_spec="${mb_q_start}-$((mb_q_start + 1))"
 	fi
 
-	# Verify live Aya eBPF TCX / cls_bpf attachment when uarf-core is already running;
+	# Verify live Aya eBPF TCX / cls_bpf attachment on $lan_dev when uarf-core is already running;
 	# if TCX failed to attach, keep per_packet_l3 active so NFQUEUE handles IPID=0 safely.
+	. /lib/functions/network.sh
+	lan_dev=""
+	network_get_device lan_dev lan
+	[ -n "$lan_dev" ] || lan_dev="br-lan"
+	lan_ifidx=""
+	[ -r "/sys/class/net/${lan_dev}/ifindex" ] && lan_ifidx="$(cat "/sys/class/net/${lan_dev}/ifindex" 2>/dev/null || true)"
 	per_packet_l3="$ipid_enabled"
 	if [ "$ebpf_offload" = "1" ] && [ -s /usr/lib/uarf/uarf-ebpf ]; then
 		uarf_pids="$(pidof uarf-core 2>/dev/null || true)"
-		if [ -z "$uarf_pids" ]; then
-			per_packet_l3="0"
-		else
+		if [ -n "$uarf_pids" ]; then
 			for upid in $uarf_pids; do
 				for fdinfo in "/proc/${upid}/fdinfo/"*; do
 					[ -r "$fdinfo" ] || continue
 					if grep -Eq '^link_type:[[:space:]]*tcx[[:space:]]*$' "$fdinfo" 2>/dev/null; then
-						per_packet_l3="0"
-						break 2
+						if [ -z "$lan_ifidx" ] || grep -Eq "^ifindex:[[:space:]]*${lan_ifidx}[[:space:]]*$" "$fdinfo" 2>/dev/null; then
+							per_packet_l3="0"
+							break 2
+						fi
 					fi
 				done
 			done
 			if [ "$per_packet_l3" != "0" ] && command -v tc >/dev/null 2>&1; then
-				tc filter show dev br-lan ingress 2>/dev/null | grep -qiE 'uarf_tc_fastpath|uarf-ebpf|bpf' && per_packet_l3="0"
+				tc filter show dev "$lan_dev" ingress 2>/dev/null | grep -qiE 'uarf_tc_fastpath|uarf-ebpf|bpf' && per_packet_l3="0"
 			fi
 		fi
 	fi

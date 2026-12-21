@@ -10,7 +10,9 @@ STOP=10
 . /lib/campusauth/netsched.sh
 
 start_service() {
-	mkdir -p /tmp/campusauth
+	mkdir -m 0700 -p /tmp/campusauth
+	chmod 700 /tmp/campusauth 2>/dev/null || true
+	chmod 600 /etc/config/campusauth /etc/campusauth/dogcom.conf 2>/dev/null || true
 	config_load campusauth
 
 	# Sync cron schedules first (intentionally NOT cleared in stop_service so auto-ifdown keeps morning auto-ifup)
@@ -115,7 +117,6 @@ start_service() {
 }
 
 stop_service() {
-	killall mentohust minieap dogcom atclient pppoe-server pppoe-relay 2>/dev/null || true
 	/lib/campusauth/portalrelay.sh stop >/dev/null 2>&1 || true
 	rm -f /tmp/campusauth/8021x_ok
 }

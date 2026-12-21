@@ -3,11 +3,12 @@
 # Yunnan Campus Helper: Temporarily switch WAN interface to DHCP and wait for IPv4
 
 . /lib/functions/network.sh
+. /lib/campusauth/common.sh
 
 IFACE="${1:-wan}"
 TIMEOUT="${2:-25}"
 
-mkdir -p /tmp/campusauth
+ca_init_runtime
 LOG="/tmp/campusauth/esurfing.log"
 
 log_msg() {

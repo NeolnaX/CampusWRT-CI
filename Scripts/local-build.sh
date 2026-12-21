@@ -58,13 +58,14 @@ cat "$CI_ROOT/Config/$WRT_CONFIG.txt" "$CI_ROOT/Config/GENERAL.txt" > .config
 "$CI_ROOT/.github/scripts/prepare-build-host.sh"
 
 make defconfig -j"$JOBS"
-"$CI_ROOT/.github/scripts/prepare-rust.sh"
 
 if [ "${DRY_RUN:-0}" = "1" ]; then
 	echo "=== DRY_RUN=1 complete; .config verified ==="
 	grep -E "CONFIG_PACKAGE_(campusguard|luci-app-campusguard|uarf|luci-app-uarf|campus-qos|luci-app-campus-qos|luci-theme-maofan|luci-app-maofan|maofan-data|maofan-stun|luci-app-homeproxy|mentohust|dogcom|https-dns-proxy|kmod-sched-bpf|kmod-macvlan)=" .config || true
 	exit 0
 fi
+
+"$CI_ROOT/.github/scripts/prepare-rust.sh"
 
 echo "=== Downloading package sources ==="
 make download -j"$JOBS"
@@ -90,7 +91,8 @@ if [[ "${WRT_CONFIG^^}" == X86* ]]; then
 	IMG_GZ=$(find "$OUT_DIR" -type f -name '*squashfs-combined-efi.img.gz' | head -n 1 || true)
 	[ -n "$IMG_GZ" ] || IMG_GZ=$(find "$OUT_DIR" -type f -name '*squashfs-combined.img.gz' | head -n 1 || true)
 	if [ -n "$IMG_GZ" ]; then
-		TMP_RAW="/tmp/campuswrt-x86-raw.img"
+		TMP_RAW="$(mktemp "$OUT_DIR/.campuswrt-x86-raw.XXXXXX")"
+		trap 'rm -f "$TMP_RAW"' EXIT
 		gzip -dc "$IMG_GZ" > "$TMP_RAW"
 		if ! find "$OUT_DIR" -type f -name '*.qcow2' | grep -q .; then
 			qemu-img convert -f raw -O qcow2 -c "$TMP_RAW" "$OUT_DIR/campuswrt-x86-64-efi.qcow2"
@@ -99,6 +101,7 @@ if [[ "${WRT_CONFIG^^}" == X86* ]]; then
 			qemu-img convert -f raw -O vmdk "$TMP_RAW" "$OUT_DIR/campuswrt-x86-64-efi.vmdk"
 		fi
 		rm -f "$TMP_RAW"
+		trap - EXIT
 	fi
 fi
 

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Scheduled / Manual Campus Network Graceful Disconnect (auto_ifdown equivalent)
 
-mkdir -p /tmp/campusauth
+. /lib/campusauth/common.sh
+ca_init_runtime
 LOG="/tmp/campusauth/watchdog.log"
 
 log_msg() {

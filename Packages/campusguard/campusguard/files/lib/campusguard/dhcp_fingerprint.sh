@@ -57,7 +57,7 @@ cg_apply_dhcp_profile() {
 			tgt_host="$(uci -q get campusguard.main.mb_hostname)"
 			[ -n "$tgt_host" ] || tgt_host="Xiaomi-15"
 			tgt_vid="android-dhcp-16"
-			tgt_req="1 3 6 15 26 28 51 58 59 43 114 108"
+			tgt_req="1 3 6 15 26 28 33 51 58 59 43 114 108 121"
 
 			if [ "$cur_vid" != "$tgt_vid" ] || [ "$cur_host" != "$tgt_host" ] || \
 			   [ "$cur_def" != "0" ] || [ "$cur_cr" != "0" ] || \
@@ -72,7 +72,8 @@ cg_apply_dhcp_profile() {
 			fi
 			;;
 		none|*)
-			if [ -n "$cur_vid" ] || [ -n "$cur_req" ] || [ "$cur_def" = "0" ] || [ "$cur_cr" = "0" ]; then
+			if [ -n "$cur_vid" ] || [ -n "$cur_req" ] || [ "$cur_def" = "0" ] || [ "$cur_cr" = "0" ] || [ -n "$cur_host" ]; then
+				uci -q delete "network.${iface}.hostname"
 				uci -q delete "network.${iface}.vendorid"
 				uci -q delete "network.${iface}.reqopts"
 				uci -q delete "network.${iface}.defaultreqopts"

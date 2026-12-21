@@ -27,10 +27,16 @@ ensure_ppp_in_lan_zone() {
 	done
 }
 
+escape_ppp_secret() {
+	printf '%s\n' "$1" | tr -d '\r\n' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
 sync_pppoe_server_conf() {
 	local dns1="$1" dns2="$2" user="$3" pass="$4"
 	local opts="/etc/ppp/pppoe-server-options"
-	cat > "$opts" <<EOF
+	(
+		umask 077
+		cat > "$opts" <<EOF
 require-pap
 login
 lcp-echo-interval 10
@@ -45,14 +51,21 @@ noktune
 netmask 255.255.255.255
 logfile /tmp/campusauth/pppoe-server.log
 EOF
+	)
 
 	if [ -n "$user" ]; then
+		local u_esc p_esc
+		u_esc="$(escape_ppp_secret "$user")"
+		p_esc="$(escape_ppp_secret "$pass")"
 		for sec in /etc/ppp/pap-secrets /etc/ppp/chap-secrets; do
-			[ -f "$sec" ] || : > "$sec"
-			grep -v '# campusauth-pppoesrv' "$sec" > "${sec}.tmp" 2>/dev/null || : > "${sec}.tmp"
-			printf '"%s" * "%s" * # campusauth-pppoesrv\n' "$user" "$pass" >> "${sec}.tmp"
-			mv -f "${sec}.tmp" "$sec"
-			chmod 600 "$sec"
+			(
+				umask 077
+				[ -f "$sec" ] || : > "$sec"
+				grep -v '# campusauth-pppoesrv' "$sec" > "${sec}.tmp" 2>/dev/null || : > "${sec}.tmp"
+				printf '"%s" * "%s" * # campusauth-pppoesrv\n' "$u_esc" "$p_esc" >> "${sec}.tmp"
+				chmod 600 "${sec}.tmp"
+				mv -f "${sec}.tmp" "$sec"
+			)
 		done
 	fi
 }

@@ -36,13 +36,16 @@ UPDATE_PACKAGE() {
 
 	for NAME in "${PKG_LIST[@]}"; do
 		local FOUND_DIRS
-		FOUND_DIRS=$(find ./feeds/luci/ ./feeds/packages/ -maxdepth 3 -type d -iname "*$NAME*" 2>/dev/null || true)
+		# Match exact package directory names (avoid accidental substring deletion of unrelated feed packages)
+		FOUND_DIRS=$(find ./feeds/luci/ ./feeds/packages/ -maxdepth 3 -type d -iname "$NAME" 2>/dev/null || true)
 		if [ -n "$FOUND_DIRS" ]; then
 			while IFS= read -r DIR; do
 				[ -n "$DIR" ] && rm -rf "$DIR" && echo "Removed conflicting feed dir: $DIR"
 			done <<< "$FOUND_DIRS"
 		fi
 	done
+	# Prune any dangling feed symlinks left behind after removing conflicting feed directories
+	find ./package/feeds -xtype l -delete 2>/dev/null || true
 
 	GIT_CLONE_RETRY "$PKG_BRANCH" "https://github.com/$PKG_REPO.git" "$REPO_PATH"
 

@@ -14,6 +14,8 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
 IMG_INPUT="${1:-}"
 if [ -z "$IMG_INPUT" ] || [ ! -e "$IMG_INPUT" ]; then
 	echo "Usage: sudo $0 <path-to-x86-64-image.img.gz|qcow2|img>" >&2
@@ -38,6 +40,7 @@ HTTP_INET_PID=""
 PORTAL_MOCK_PID=""
 TCPDUMP1_PID=""
 TCPDUMP2_PID=""
+PROBE1_PID=""
 
 PASS_CNT=0
 FAIL_CNT=0
@@ -54,11 +57,11 @@ fail() {
 
 cleanup() {
 	set +e
-	for p in "$QEMU_PID" "$DNSMASQ1_PID" "$DNSMASQ2_PID" "$HTTP1_PID" "$HTTP2_PID" "$HTTP_INET_PID" "$PORTAL_MOCK_PID" "$TCPDUMP1_PID" "$TCPDUMP2_PID"; do
+	for p in "$QEMU_PID" "$DNSMASQ1_PID" "$DNSMASQ2_PID" "$HTTP1_PID" "$HTTP2_PID" "$HTTP_INET_PID" "$PORTAL_MOCK_PID" "$TCPDUMP1_PID" "$TCPDUMP2_PID" "$PROBE1_PID"; do
 		[ -n "$p" ] && kill "$p" 2>/dev/null || true
 	done
 	sleep 1
-	for p in "$QEMU_PID" "$DNSMASQ1_PID" "$DNSMASQ2_PID" "$HTTP1_PID" "$HTTP2_PID" "$HTTP_INET_PID" "$PORTAL_MOCK_PID" "$TCPDUMP1_PID" "$TCPDUMP2_PID"; do
+	for p in "$QEMU_PID" "$DNSMASQ1_PID" "$DNSMASQ2_PID" "$HTTP1_PID" "$HTTP2_PID" "$HTTP_INET_PID" "$PORTAL_MOCK_PID" "$TCPDUMP1_PID" "$TCPDUMP2_PID" "$PROBE1_PID"; do
 		[ -n "$p" ] && kill -9 "$p" 2>/dev/null || true
 	done
 	iptables -D FORWARD -i br_cg_+ -j ACCEPT 2>/dev/null || true
@@ -191,6 +194,8 @@ tcpdump -U -i br_cg_w1 -nn -vv -w "$WORK/wan1.pcap" 2>/dev/null &
 TCPDUMP1_PID=$!
 tcpdump -U -i br_cg_w2 -nn -vv -w "$WORK/wan2.pcap" 2>/dev/null &
 TCPDUMP2_PID=$!
+python3 "$SCRIPT_DIR/probe/fingerprint_probe.py" --iface br_cg_w1 --out "$WORK/probe_w1.jsonl" --duration 300 2>/dev/null &
+PROBE1_PID=$!
 
 echo "=== [3/6] Booting CampusWRT x86_64 VM under QEMU/KVM ==="
 KVM_OPT=""
@@ -1034,6 +1039,87 @@ if echo "$DESYNC_RESP" | grep -q "\"user_agent\": \"${EXPECTED_F}\"" && [ "${SEQ
 	pass "UARF equal-length 'F'-fill (45B exact) + DPI Desync (reorder & low-TTL inject, 0 seqadj warnings) verified"
 else
 	fail "UARF f_fill + DPI Desync check failed (seqadj_warns=$SEQADJ_WARNS, got: $DESYNC_RESP)"
+fi
+
+# 8.7 Stop adversarial WAN1 fingerprint probe & verify SYN + DHCP Option 60 + save fingerprint.json
+if [ -n "$PROBE1_PID" ]; then
+	kill -TERM "$PROBE1_PID" 2>/dev/null || true
+	wait "$PROBE1_PID" 2>/dev/null || true
+	PROBE1_PID=""
+fi
+if python3 - "$WORK/probe_w1.jsonl" "$WORK/fingerprint.json" <<'PY'
+import json, sys
+
+probe_path, out_path = sys.argv[1], sys.argv[2]
+recs = [json.loads(line) for line in open(probe_path, encoding="utf-8") if line.strip()]
+
+# Filter LAN->WAN1 forwarded SYNs (exclude router-local OUTPUT auth ports 8088/8089 which bypass br-lan ingress)
+syns = [
+    r for r in recs
+    if r.get("type") == "tcp_syn"
+    and str(r.get("src_ip", "")).startswith("10.88.1.")
+    and r.get("src_ip") != "10.88.1.1"
+    and r.get("dst_ip") == "203.0.113.10"
+    and r.get("dport") == 80
+]
+assert syns, f"no LAN->WAN1 SYN packets captured in {probe_path}"
+
+samples = []
+seen = set()
+for s in syns:
+    key = (s.get("ws_scale"), s.get("mss"), s.get("sack_ok"), tuple(s.get("option_order", [])))
+    if key not in seen:
+        seen.add(key)
+        samples.append({
+            "ws_scale": s.get("ws_scale"),
+            "mss": s.get("mss"),
+            "sack_ok": s.get("sack_ok"),
+            "option_order": s.get("option_order", []),
+        })
+first = samples[0]
+fp_out = {
+    "ws_scale": first["ws_scale"],
+    "mss": first["mss"],
+    "sack_ok": first["sack_ok"],
+    "option_order": first["option_order"],
+    "syn_count": len(syns),
+    "unique_profiles": samples,
+}
+with open(out_path, "w", encoding="utf-8") as f:
+    json.dump(fp_out, f, indent=2)
+
+bad_syns = [
+    s for s in syns
+    if s.get("ttl") != 128 or s.get("ipid") != 0 or s.get("ts_present") is not False
+]
+assert not bad_syns, f"SYN normalization violation on WAN1: {bad_syns[:5]}"
+print(f"PROBE_SYN_OK count={len(syns)}")
+PY
+then
+	pass "Adversarial probe (br_cg_w1): all LAN->WAN1 SYNs verified (ttl==128, ipid==0, ts_present==false) & saved fingerprint.json"
+else
+	fail "Adversarial probe (br_cg_w1) SYN fingerprint assertion failed"
+	head -n 20 "$WORK/probe_w1.jsonl" 2>/dev/null || true
+fi
+
+if python3 - "$WORK/probe_w1.jsonl" <<'PY'
+import json, sys
+
+recs = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
+dhcps = [r for r in recs if r.get("type") == "dhcp"]
+opt60_vals = []
+for d in dhcps:
+    h = d.get("options", {}).get("60")
+    if h:
+        opt60_vals.append(bytes.fromhex(h).decode("latin1"))
+assert "MSFT 5.0" in opt60_vals, f"expected DHCP option 60 == 'MSFT 5.0' on WAN1, got {opt60_vals}"
+print(f"PROBE_DHCP_OK opt60={opt60_vals}")
+PY
+then
+	pass "Adversarial probe (br_cg_w1): WAN1 DHCP option 60 == 'MSFT 5.0' verified"
+else
+	fail "Adversarial probe (br_cg_w1) WAN1 DHCP option 60 check failed"
+	grep '"type":"dhcp"' "$WORK/probe_w1.jsonl" 2>/dev/null | head -n 10 || true
 fi
 
 echo ""

@@ -31,7 +31,7 @@ Clean-room, open-source, multi-architecture (**x86_64 VM + ARM64 Routers**) clou
 
 - `.github/workflows/`: `Auto-Clean.yml` (daily 04:00 CST trigger + run housekeeper), `Cache-Clean.yml` (weekly Mon 03:30 CST cache prune), `X86-BUILD.yml` (with automated KVM E2E verification), `MTK-ALL.yml` (`MEDIATEK-WIFI-YES`/`NO`), `QCA-ALL.yml` (`IPQ60XX`/`IPQ807X`), `QCB-ALL.yml` (`IPQ53XX`/`IPQ95XX`), `ROCKCHIP-ALL.yml` (`R2S`/`R4S`/`R5C`/`R5S`/`R6C`/`R6S`), `ARM-ALL.yml` (manual single-target), reusable `WRT-CORE.yml` (with zero-downtime per-target release rollover)
 - `Config/`: `GENERAL.txt`, `X86.txt`, `MEDIATEK-WIFI-YES.txt`, `MEDIATEK-WIFI-NO.txt`, `IPQ60XX-WIFI-YES.txt`, `IPQ60XX-WIFI-NO.txt`, `IPQ807X-WIFI-YES.txt`, `IPQ807X-WIFI-NO.txt`, `IPQ53XX.txt`, `IPQ95XX.txt`, `ROCKCHIP.txt`
-- `Scripts/`: `Packages.sh`, `Handles.sh`, `Settings.sh`, `local-build.sh`, `test-x86-vm.sh` (41-assertion KVM E2E suite)
+- `Scripts/`: `Packages.sh`, `Handles.sh`, `Settings.sh`, `local-build.sh`, `test-x86-vm.sh` (43-assertion KVM E2E suite)
 - `Packages/campusguard/`: `campusguard` + `luci-app-campusguard`
 - `Packages/campusauth/`: `campusauth` + `luci-app-campusauth` + `campus-netkeeper`
 
@@ -44,6 +44,6 @@ WRT_CONFIG=X86 ./Scripts/local-build.sh
 # Build ARM64 MediaTek Filogic firmware (includes Wi-Fi + travelmate WISP)
 WRT_CONFIG=MEDIATEK-WIFI-YES ./Scripts/local-build.sh
 
-# Run end-to-end QEMU/KVM automated verification suite (41 assertions, requires root/KVM)
+# Run end-to-end QEMU/KVM automated verification suite (43 assertions, requires root/KVM)
 sudo ./Scripts/test-x86-vm.sh ./dist/X86/*squashfs-combined*.img.gz
 ```

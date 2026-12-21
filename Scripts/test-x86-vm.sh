@@ -1,13 +1,13 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# CampusWRT-CI 100X Automated QEMU/KVM End-to-End Verification Suite
+# CampusWRT-CI Automated QEMU/KVM End-to-End Verification Suite
 #
 # Creates a completely isolated 3-NIC virtual lab:
 #   - br_cg_lan  (eth0 / br-lan, 192.168.100.1/24) + ns_pc (TTL=128) + ns_mb (TTL=64)
 #   - br_cg_wan1 (eth1 / wan,    10.88.1.1/24)     + dnsmasq DHCP + HTTP echo + tcpdump
 #   - br_cg_wan2 (eth2 / wan_mb, 10.88.2.1/24)     + dnsmasq DHCP + HTTP echo + tcpdump
 #
-# Verifies real booted kernel, Aya eBPF TCX offload, UARF (ua2f-rs) UA rewriting, DHCP Option 12/55/60
+# Verifies real booted kernel, Aya eBPF clsact offload, UARF (ua2f-rs) UA rewriting, DHCP Option 12/55/60
 # spoofing, L3 TTL/IPID/TCPTS/DSCP/tracert normalization, DNS/NTP hijack, TCP/53 & QUIC
 # blocking, dual-terminal TTL split (PC->WAN1 TTL128 vs Mobile->WAN2 TTL64), ARM single-WAN
 # macvlan fallback, LuCI HTTP + ubus rpcd, and firewall hardening.
@@ -299,14 +299,14 @@ VERIFY_JSON="$(vm_ssh "campusguard-verify --json" | tr -d '\r')"
 echo "$VERIFY_JSON" > "$WORK/verify_single.json"
 vm_ssh "campusguard-verify" | tr -d '\r'
 
-# Assertion 1: System, eBPF TCX, UARF, nftables, Hardening
+# Assertion 1: System, eBPF clsact, UARF, nftables, Hardening
 if ! python3 - "$WORK/verify_single.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["arch"] == "x86_64", f"bad arch: {d['arch']}"
 assert d["enabled"] == 1, "campusguard not enabled"
 assert d["ebpf_jit"] == 1, "ebpf_jit not enabled"
-assert d["ebpf_tc_active"] == 1, "uarf Aya eBPF TCX hook not attached"
+assert d["ebpf_tc_active"] == 1, "uarf Aya eBPF clsact hook not attached"
 assert d["uarf_running"] == 1, "uarf-core not running"
 assert d["nfq_bound"] >= 4, f"expected >=4 NFQUEUE workers bound, got {d['nfq_bound']}"
 assert d["nft_campusguard"] == 1, "nft campusguard table missing"
@@ -323,7 +323,7 @@ then
 	fail "Core runtime JSON assertion failed"
 	vm_ssh "nft list table inet campusguard; echo ---; cat /proc/net/netfilter/nfnetlink_queue 2>/dev/null || true; echo ---; logread | grep -iE 'uarf|campusguard' | tail -n 30" | tr -d '\r' || true
 else
-	pass "Core runtime, Aya eBPF TCX, UARF (4 NFQ workers), nftables, hardening, DHCP UCI & WAN1 IP verified"
+	pass "Core runtime, Aya eBPF clsact, UARF (4 NFQ workers), nftables, hardening, DHCP UCI & WAN1 IP verified"
 fi
 
 # Assertion 2: LuCI HTTP & ubus RPC health
@@ -922,7 +922,7 @@ else
 	fail "Static ARP Binding check failed (perm=$ARP_PERM)"
 fi
 
-# 8.2 CampusQoS Rust + Aya eBPF TCX + Integrated DoH + Live CDN Mark Linkage
+# 8.2 CampusQoS Rust + Aya eBPF clsact + Integrated DoH + Live CDN Mark Linkage
 QOS_STATS="$(vm_ssh "ubus call luci.campusqos stats" | tr -d '\r' || true)"
 QOS_SET="$(vm_ssh 'ubus call luci.campusqos set_client '\''{"ip":"192.168.100.101","dl_kbps":10000,"ul_kbps":5000,"priority":"gaming"}'\''' | tr -d '\r' || true)"
 LIVE_NFT_OK="$(vm_ssh "nft list table inet campusguard | grep -c 'cg_live_cdn' || echo 0" | tr -d '\r')"
@@ -946,7 +946,7 @@ assert noresolv == "1", f"integrated DoH did not set noresolv=1: {noresolv}"
 print("CAMPUSQOS_DOH_LIVE_OK")
 PY
 then
-	pass "CampusQoS eBPF TCX (ECN + P1-Media + SIGHUP hot-reload), integrated DoH, & Live CDN mark linkage verified"
+	pass "CampusQoS eBPF clsact (ECN + P1-Media + SIGHUP hot-reload), integrated DoH, & Live CDN mark linkage verified"
 else
 	fail "CampusQoS / DoH / Live CDN verification failed"
 	cat "$WORK/qos_stats.json" "$WORK/qos_set.json" 2>/dev/null || true

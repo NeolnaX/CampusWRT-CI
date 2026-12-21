@@ -24,14 +24,14 @@ Clean-room, open-source, multi-architecture (**x86_64 VM + ARM64 Routers**) clou
     - **Pluggable WebLogin Engine & Native Srun 4K**: 8 built-in campus portal presets (**Srun 4000/4K `{SRBX1}`** via native C `campus-srun-sign` XXTEA/HMAC-MD5/SHA1, Ruijie ePortal with URL-encoded `queryString`, Dr.COM Web, Srun 3K, WISPr, generic POST/GET) + custom shell script hook + RFC 3986 URL-encoded `{{USER}}`/`{{PASS}}`/`{{QUERY_ENC}}` template expansion.
     - **PortalRelay**: Timed per-client `nftables` bypass or temporary full-LAN pause for captive-portal login with automatic CampusGuard restoration.
     - **Ops & PPPoE Tools (`ops.js`)**: Cron-managed scheduled disconnect/reconnect (`campus-auto-ifdown` / `campus-auto-ifup`), unified multi-protocol outer-network Watchdog, and LuCI-managed `rp-pppoe-server`, `rp-pppoe-relay`, `ppp-mod-pptp`, `xl2tpd`.
-  - **Network & Ops**: [`NeolnaX/campus-qos`](https://github.com/NeolnaX/campus-qos) (zero-overhead Rust + Aya eBPF TCX QoS & Gaming Fast-Lane coexisting on `br-lan` via `TCX_NEXT`), `luci-app-homeproxy` (`sing-box` for optional user-supplied L2/game node), `luci-app-sqm` (CAKE), `luci-app-eqos`, `luci-app-arpbind`, `luci-app-nlbwmon`, `luci-app-upnp`, `luci-app-autoreboot`, and live `campusguard-verify` WAN verifier.
+  - **Network & Ops**: [`NeolnaX/campus-qos`](https://github.com/NeolnaX/campus-qos) (per-packet Rust + Aya eBPF clsact (SchedClassifier) QoS & Gaming Fast-Lane coexisting on `br-lan` via `clsact`), `luci-app-homeproxy` (`sing-box` for optional user-supplied L2/game node), `luci-app-sqm` (CAKE), `luci-app-eqos`, `luci-app-arpbind`, `luci-app-nlbwmon`, `luci-app-upnp`, `luci-app-autoreboot`, and live `campusguard-verify` WAN verifier.
 - **Security Hardened**: Strict `wan -> lan` REJECT, `syn_flood=1`, SSH & Failsafe preserved, runtime state strictly in `/tmp` (zero ARM Flash wear).
 
 ## Repository Layout
 
 - `.github/workflows/`: `Auto-Clean.yml` (daily 04:00 CST trigger + run housekeeper), `Cache-Clean.yml` (weekly Mon 03:30 CST cache prune), `X86-BUILD.yml` (with automated KVM E2E verification), `MTK-ALL.yml` (`MEDIATEK-WIFI-YES`/`NO`), `QCA-ALL.yml` (`IPQ60XX`/`IPQ807X`), `QCB-ALL.yml` (`IPQ53XX`/`IPQ95XX`), `ROCKCHIP-ALL.yml` (`R2S`/`R4S`/`R5C`/`R5S`/`R6C`/`R6S`), `ARM-ALL.yml` (manual single-target), reusable `WRT-CORE.yml` (with zero-downtime per-target release rollover)
 - `Config/`: `GENERAL.txt`, `X86.txt`, `MEDIATEK-WIFI-YES.txt`, `MEDIATEK-WIFI-NO.txt`, `IPQ60XX-WIFI-YES.txt`, `IPQ60XX-WIFI-NO.txt`, `IPQ807X-WIFI-YES.txt`, `IPQ807X-WIFI-NO.txt`, `IPQ53XX.txt`, `IPQ95XX.txt`, `ROCKCHIP.txt`
-- `Scripts/`: `Packages.sh`, `Handles.sh`, `Settings.sh`, `local-build.sh`, `test-x86-vm.sh` (40-assertion KVM E2E suite)
+- `Scripts/`: `Packages.sh`, `Handles.sh`, `Settings.sh`, `local-build.sh`, `test-x86-vm.sh` (41-assertion KVM E2E suite)
 - `Packages/campusguard/`: `campusguard` + `luci-app-campusguard`
 - `Packages/campusauth/`: `campusauth` + `luci-app-campusauth` + `campus-netkeeper`
 
@@ -44,6 +44,6 @@ WRT_CONFIG=X86 ./Scripts/local-build.sh
 # Build ARM64 MediaTek Filogic firmware (includes Wi-Fi + travelmate WISP)
 WRT_CONFIG=MEDIATEK-WIFI-YES ./Scripts/local-build.sh
 
-# Run end-to-end QEMU/KVM automated verification suite (38 assertions, requires root/KVM)
+# Run end-to-end QEMU/KVM automated verification suite (41 assertions, requires root/KVM)
 sudo ./Scripts/test-x86-vm.sh ./dist/X86/*squashfs-combined*.img.gz
 ```

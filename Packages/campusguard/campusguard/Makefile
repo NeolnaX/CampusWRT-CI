@@ -47,8 +47,10 @@ define Package/campusguard/install
 	$(INSTALL_DATA) ./files/lib/campusguard/dual_wan.sh $(1)/lib/campusguard/dual_wan.sh
 	$(INSTALL_DATA) ./files/lib/campusguard/nft_rules.sh $(1)/lib/campusguard/nft_rules.sh
 	$(INSTALL_DATA) ./files/lib/campusguard/dns_rules.sh $(1)/lib/campusguard/dns_rules.sh
+	$(INSTALL_DATA) ./files/lib/campusguard/ipv6_guard.sh $(1)/lib/campusguard/ipv6_guard.sh
 	$(INSTALL_BIN) ./files/lib/campusguard/portal_keepalive.sh $(1)/lib/campusguard/portal_keepalive.sh
 	$(INSTALL_BIN) ./files/usr/bin/campusguard-verify $(1)/usr/bin/campusguard-verify
+	$(INSTALL_BIN) ./files/usr/bin/campusguard-audit $(1)/usr/bin/campusguard-audit
 	$(INSTALL_BIN) ./files/usr/bin/campus-diag $(1)/usr/bin/campus-diag
 endef
 

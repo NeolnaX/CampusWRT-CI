@@ -1,0 +1,332 @@
+#!/usr/bin/ucode
+// SPDX-License-Identifier: MIT
+// CampusGuard Live WAN Anti-Detection Audit & Hardware Offload Trap Detector
+// Outputs structured JSON with 0-100 score, grade, checks[], offload_trap, and live packet metrics.
+
+'use strict';
+
+import { readfile, popen, stat, lsdir } from 'fs';
+import { cursor } from 'uci';
+import { connect } from 'ubus';
+
+function run_cmd(cmd) {
+	const p = popen(cmd, 'r');
+	if (!p) return '';
+	const out = p.read('all') || '';
+	p.close();
+	return out;
+}
+
+function read_sysctl(path) {
+	return trim(readfile(path) || '');
+}
+
+function get_netifd_info(iface) {
+	const ub = connect();
+	if (!ub) return {};
+	const res = ub.call('network.interface', 'dump');
+	for (let it in (res?.interface ?? [])) {
+		if (it?.interface == iface) return it;
+	}
+	return {};
+}
+
+function detect_ebpf_attached(lan_dev) {
+	const pids = split(trim(run_cmd('pidof uarf-core 2>/dev/null')), /\s+/);
+	for (let pid in pids) {
+		if (!match(pid, /^\d+$/)) continue;
+		const fds = lsdir(`/proc/${pid}/fdinfo`) ?? [];
+		for (let fd in fds) {
+			const txt = readfile(`/proc/${pid}/fdinfo/${fd}`) || '';
+			for (let ln in split(txt, '\n')) {
+				if (match(ln, /^link_type:\s*tcx\s*$/)) return true;
+			}
+		}
+	}
+	const tc_out = run_cmd(`tc filter show dev '${lan_dev}' ingress 2>/dev/null`);
+	if (match(tc_out, /uarf_tc_fastpath|uarf-ebpf|bpf/i)) return true;
+	return false;
+}
+
+let secs = int(ARGV[0] || '5');
+if (secs < 0) secs = 0;
+if (secs > 15) secs = 15;
+
+const u = cursor();
+u.load('campusguard');
+u.load('firewall');
+u.load('network');
+u.load('dhcp');
+
+const cg_en = (u.get('campusguard', 'main', 'enabled') == '1');
+const cg_mode = u.get('campusguard', 'main', 'mode') || 'single_pc';
+const ttl_val = int(u.get('campusguard', 'main', 'ttl_value') || '128');
+const target_ttl = (cg_mode == 'single_mb') ? 64 : ttl_val;
+const ipv6_guard = (u.get('campusguard', 'main', 'ipv6_guard') != '0');
+const ipv6_nat66 = (u.get('campusguard', 'main', 'ipv6_nat66') == '1');
+const flow_mode = u.get('campusguard', 'main', 'flow_offload_mode') || 'strict';
+const dns_upstream = u.get('campusguard', 'main', 'dns_upstream_mode') || 'doh';
+const wan_pc_iface = u.get('campusguard', 'dual', 'wan_pc_iface') || 'wan';
+
+const lan_info = get_netifd_info('lan');
+const lan_dev = lan_info?.l3_device || lan_info?.device || 'br-lan';
+const wan_info = get_netifd_info(wan_pc_iface);
+const wan_dev = wan_info?.l3_device || wan_info?.device || u.get('network', wan_pc_iface, 'device') || '';
+const wan_ip = wan_info?.['ipv4-address']?.[0]?.address || '';
+const wan_ip6 = wan_info?.['ipv6-address']?.[0]?.address || '';
+
+let score = 100;
+const checks = [];
+function add_check(id, name, status, penalty, detail) {
+	score -= penalty;
+	if (score < 0) score = 0;
+	push(checks, { id, name, status, penalty, detail });
+}
+
+// 1. Hardware Offload / eBPF Bypass Trap (20 pts)
+const flow_sw = (u.get('firewall', '@defaults[0]', 'flow_offloading') == '1');
+const flow_hw = (u.get('firewall', '@defaults[0]', 'flow_offloading_hw') == '1');
+const ecm_mod = (stat('/sys/module/ecm') != null);
+const ecm_running = (trim(run_cmd('lsmod 2>/dev/null | grep -E "^ecm\\b"')) != '');
+const ppe_entries = (stat('/sys/kernel/debug/ppe0/entries') != null) &&
+	(trim(run_cmd('head -n 5 /sys/kernel/debug/ppe0/entries 2>/dev/null | grep -i "BND"')) != '');
+const br_offload = (trim(run_cmd('nft list chain bridge fw4 flow_offload 2>/dev/null | grep -E "flow (add|offload)"')) != '');
+
+const offload_issues = [];
+if (flow_sw) push(offload_issues, 'fw4 软件卸载(flow_offloading=1)');
+if (flow_hw) push(offload_issues, 'fw4 硬件卸载(flow_offloading_hw=1)');
+if (ecm_running || (ecm_mod && stat('/etc/init.d/qca-nss-ecm'))) push(offload_issues, '高通 NSS ECM 模块已加载');
+if (br_offload) push(offload_issues, 'bridge fw4 flow_offload 活跃');
+if (flow_mode == 'strict' && ppe_entries) push(offload_issues, 'MTK PPE 硬件加速表活跃');
+
+const offload_trap = (length(offload_issues) > 0);
+if (offload_trap) {
+	add_check('offload_trap', '硬件卸载旁路陷阱检查', 'fail', 20,
+		'检测到可能绕过 eBPF/NFQUEUE 的卸载项：' + join('、', offload_issues) + '（建议点击「一键关闭冲突硬件卸载」）');
+} else {
+	add_check('offload_trap', '硬件卸载旁路陷阱检查', 'pass', 0,
+		`未发现冲突硬件卸载（策略=${flow_mode}，fw4=${flow_sw ? 1 : 0}/${flow_hw ? 1 : 0}，NSS-ECM=无）`);
+}
+
+// 2. eBPF + NFQUEUE + nftables Core (20 pts)
+const uarf_pids = trim(run_cmd('pidof uarf-core 2>/dev/null'));
+const uarf_ok = (uarf_pids != '');
+const ebpf_ok = detect_ebpf_attached(lan_dev);
+const nft_ok = (system(['/bin/sh', '-c', 'nft list table inet campusguard >/dev/null 2>&1']) == 0);
+const nfq_cnt = length(filter(split(trim(readfile('/proc/net/netfilter/nfnetlink_queue') || ''), '\n'), (l) => trim(l) != ''));
+
+if (!cg_en) {
+	add_check('core_engine', '防检测内核 (eBPF + UARF + nft)', 'fail', 20, 'CampusGuard 总开关未启用');
+} else if (uarf_ok && ebpf_ok && nft_ok && nfq_cnt > 0) {
+	add_check('core_engine', '防检测内核 (eBPF + UARF + nft)', 'pass', 0,
+		`运行正常：uarf-core 在线，eBPF TCX 已挂载 ${lan_dev}，NFQUEUE 队列=${nfq_cnt}，nftables=OK`);
+} else {
+	const miss = [];
+	if (!uarf_ok) push(miss, 'uarf-core未运行');
+	if (!ebpf_ok) push(miss, 'eBPF未挂载');
+	if (!nft_ok) push(miss, 'nftables表缺失');
+	if (nfq_cnt == 0) push(miss, 'NFQUEUE队列=0');
+	add_check('core_engine', '防检测内核 (eBPF + UARF + nft)', 'fail', 18, '异常：' + join('、', miss));
+}
+
+// 3. Kernel TCP Stack Spoofing (10 pts)
+const tcp_ts = read_sysctl('/proc/sys/net/ipv4/tcp_timestamps');
+const tcp_ecn = read_sysctl('/proc/sys/net/ipv4/tcp_ecn');
+const port_rng = replace(read_sysctl('/proc/sys/net/ipv4/ip_local_port_range'), /\s+/, '-');
+if (tcp_ts == '0' && (cg_mode == 'single_mb' || tcp_ecn == '0')) {
+	add_check('tcp_stack', '内核 TCP 协议栈指纹', 'pass', 0,
+		`tcp_timestamps=${tcp_ts}, tcp_ecn=${tcp_ecn}, port_range=${port_rng}`);
+} else {
+	add_check('tcp_stack', '内核 TCP 协议栈指纹', 'warn', 8,
+		`建议 tcp_timestamps=0 / PC模式 tcp_ecn=0（当前 ts=${tcp_ts}, ecn=${tcp_ecn}, ports=${port_rng}）`);
+}
+
+// 4. WAN DHCP Fingerprint (10 pts)
+const wan_vid = u.get('network', wan_pc_iface, 'vendorid') || '';
+const wan_req = u.get('network', wan_pc_iface, 'reqopts') || '';
+if (match(wan_vid, /MSFT 5\.0|android-dhcp/i)) {
+	add_check('dhcp_fp', 'WAN DHCP 客户端伪装', 'pass', 0,
+		`Option 60='${wan_vid}'，Option 55='${wan_req || '默认'}'`);
+} else {
+	add_check('dhcp_fp', 'WAN DHCP 客户端伪装', 'warn', 8,
+		`WAN(${wan_pc_iface}) Option 60 未设为 Windows/Android 指纹（当前='${wan_vid || '空'}'）`);
+}
+
+// 5. DNS / DoH / Telemetry Leak Guard (10 pts)
+const dns_conf = (stat('/tmp/dnsmasq.d/campusguard.conf') != null);
+const doh_run = (trim(run_cmd('pidof https-dns-proxy 2>/dev/null')) != '');
+if (dns_conf && (dns_upstream != 'doh' || doh_run)) {
+	add_check('dns_guard', 'DNS / DoH / 埋点域名防泄漏', 'pass', 0,
+		`埋点黑名单已生效，上游模式=${dns_upstream}${dns_upstream == 'doh' ? '（DoH 在线）' : ''}`);
+} else {
+	add_check('dns_guard', 'DNS / DoH / 埋点域名防泄漏', 'warn', 7,
+		`埋点规则=${dns_conf ? 'OK' : '缺失'}，DoH(${dns_upstream})=${doh_run ? '在线' : '未运行'}`);
+}
+
+// 6. IPv6 Leak Check (10 pts)
+const lan_neigh6 = split(trim(run_cmd(`ip -6 neigh show dev '${lan_dev}' 2>/dev/null`)), '\n');
+let global_v6_clients = 0;
+for (let ln in lan_neigh6) {
+	const m = match(ln, /^([0-9a-fA-F:]+)\s+/);
+	if (!m) continue;
+	const a = lc(m[1]);
+	if (!match(a, /^(fe80:|fc|fd|ff|::1$)/) && !match(ln, /FAILED/)) global_v6_clients++;
+}
+const lan_ra = u.get('dhcp', 'lan', 'ra') || '';
+if (ipv6_guard) {
+	if (global_v6_clients == 0) {
+		add_check('ipv6_leak', 'IPv6 多终端防泄漏检查', 'pass', 0,
+			`严格纯 IPv4 阻断已开启（LAN RA=${lan_ra || 'disabled'}，未检测到公网 IPv6 终端泄漏）`);
+	} else {
+		add_check('ipv6_leak', 'IPv6 多终端防泄漏检查', 'warn', 6,
+			`已阻断转发，但局域网仍残留 ${global_v6_clients} 个公网 IPv6 邻居缓存（稍后自动老化）`);
+	}
+} else if (ipv6_nat66) {
+	const nat66_rule = (trim(run_cmd('nft list chain inet campusguard postrouting_nat66 2>/dev/null | grep masquerade')) != '');
+	if (nat66_rule && global_v6_clients == 0) {
+		add_check('ipv6_leak', 'IPv6 多终端防泄漏检查', 'pass', 0,
+			`NAT66 单终端伪装运行中（WAN IPv6=${wan_ip6 || '无'}，LAN 仅分配私有 ULA，无公网多设备地址泄漏）`);
+	} else {
+		add_check('ipv6_leak', 'IPv6 多终端防泄漏检查', 'warn', 8,
+			`NAT66=${nat66_rule ? '已加载' : '未加载'}，LAN 公网 IPv6 客户端=${global_v6_clients}`);
+	}
+} else {
+	if (wan_ip6 != '' || global_v6_clients > 0) {
+		add_check('ipv6_leak', 'IPv6 多终端防泄漏检查', 'fail', 10,
+			`警告：已关闭 IPv6 阻断且未开启 NAT66（WAN=${wan_ip6 || '有'}，LAN 公网 IPv6 设备=${global_v6_clients}），校园网可直接识别多设备！`);
+	} else {
+		add_check('ipv6_leak', 'IPv6 多终端防泄漏检查', 'pass', 0, '当前无活跃 IPv6 上行前缀，暂未检测到 IPv6 泄漏');
+	}
+}
+
+// 7. Live WAN Egress Packet Audit (20 pts)
+const cap = {
+	ran: false,
+	seconds: secs,
+	wan_dev,
+	wan_ip,
+	ipv4_pkts: 0,
+	ttl_ok: 0,
+	ttl_bad: 0,
+	bad_ttls: [],
+	ipid_df_pkts: 0,
+	ipid_zero_ok: 0,
+	tos_ok: 0,
+	tos_bad: 0,
+	syn_pkts: 0,
+	syn_ts_leaked: 0,
+	ipv6_pkts: 0,
+	hop_ok: 0,
+	hop_bad: 0
+};
+
+if (secs > 0 && wan_dev != '' && (stat('/usr/sbin/tcpdump') || stat('/usr/bin/tcpdump'))) {
+	cap.ran = true;
+	const filter_expr = wan_ip != ''
+		? `(ip and src host ${wan_ip}) or ip6`
+		: 'ip or ip6';
+	const raw = run_cmd(`timeout ${secs} tcpdump -i '${wan_dev}' -nn -v -s 160 -c 120 '${filter_expr}' 2>/dev/null`);
+	const lines = split(raw, '\n');
+	const bad_ttl_map = {};
+	let last_is_v4 = false;
+
+	for (let ln in lines) {
+		// IPv4 header line: "... (tos 0x0, ttl 128, id 0, offset 0, flags [DF], proto TCP (6), length ...)"
+		const m4 = match(ln, /\(tos 0x([0-9a-fA-F]+),\s*ttl (\d+),\s*id (\d+),\s*offset (\d+),\s*flags \[([^\]]*)\]/);
+		if (m4) {
+			last_is_v4 = true;
+			cap.ipv4_pkts++;
+			const tos = hex(m4[1]);
+			const ttl = int(m4[2]);
+			const ipid = int(m4[3]);
+			const flags = m4[5];
+
+			if (tos == 0) cap.tos_ok++; else cap.tos_bad++;
+			if (ttl <= 4 || ttl == target_ttl || (cg_mode == 'dual_split' && (ttl == 128 || ttl == 64))) {
+				cap.ttl_ok++;
+			} else {
+				cap.ttl_bad++;
+				bad_ttl_map[`${ttl}`] = true;
+			}
+			if (index(flags, 'DF') >= 0) {
+				cap.ipid_df_pkts++;
+				if (ipid == 0) cap.ipid_zero_ok++;
+			}
+			continue;
+		}
+		// IPv6 header line: "... (hlim 128, next-header ..." or "(class 0x..., hlim 64,"
+		const m6 = match(ln, /hlim (\d+)/);
+		if (m6 && match(ln, /IP6/)) {
+			last_is_v4 = false;
+			cap.ipv6_pkts++;
+			const hlim = int(m6[1]);
+			if (hlim <= 4 || hlim == target_ttl || hlim == 255) cap.hop_ok++;
+			else cap.hop_bad++;
+			continue;
+		}
+		// TCP SYN line: "... Flags [S], ... options [...,TS val ..."
+		if (match(ln, /Flags \[S\]/)) {
+			cap.syn_pkts++;
+			if (match(ln, /\bTS val\b/)) cap.syn_ts_leaked++;
+		}
+	}
+	for (let k in bad_ttl_map) push(cap.bad_ttls, int(k));
+
+	if (cap.ipv4_pkts == 0 && cap.ipv6_pkts == 0) {
+		add_check('live_wire', `WAN 实时抓包体检 (${secs}s)`, 'warn', 0,
+			`监听 ${wan_dev} ${secs} 秒未捕获到出站包（当前无活跃上网流量；可边刷网页边点体检）`);
+	} else {
+		const wire_errs = [];
+		let wire_pen = 0;
+		if (cap.ttl_bad > 0) {
+			wire_pen += 10;
+			push(wire_errs, `TTL 异常 ${cap.ttl_bad}/${cap.ipv4_pkts}（漏出 TTL=${join(',', cap.bad_ttls)}，目标=${target_ttl}）`);
+		}
+		if (cap.ipid_df_pkts > 0 && cap.ipid_zero_ok < cap.ipid_df_pkts) {
+			const bad_id = cap.ipid_df_pkts - cap.ipid_zero_ok;
+			wire_pen += 5;
+			push(wire_errs, `DF=1 报文 IPID 非零 ${bad_id}/${cap.ipid_df_pkts}`);
+		}
+		if (cap.syn_ts_leaked > 0) {
+			wire_pen += 5;
+			push(wire_errs, `TCP SYN 漏出 Timestamp ${cap.syn_ts_leaked}/${cap.syn_pkts}`);
+		}
+		if (cap.tos_bad > 0) {
+			wire_pen += 3;
+			push(wire_errs, `DSCP/TOS 非零 ${cap.tos_bad}/${cap.ipv4_pkts}`);
+		}
+		if (cap.hop_bad > 0) {
+			wire_pen += 5;
+			push(wire_errs, `IPv6 HopLimit 异常 ${cap.hop_bad}/${cap.ipv6_pkts}`);
+		}
+		if (wire_pen > 20) wire_pen = 20;
+		if (length(wire_errs) == 0) {
+			add_check('live_wire', `WAN 实时抓包体检 (${secs}s)`, 'pass', 0,
+				`抓包 ${cap.ipv4_pkts} 个 IPv4 / ${cap.ipv6_pkts} 个 IPv6 包：TTL=${target_ttl} (100%)，IPID=0 (${cap.ipid_zero_ok}/${cap.ipid_df_pkts})，TOS=0，SYN 无 TS 泄漏 (${cap.syn_pkts} SYN)`);
+		} else {
+			add_check('live_wire', `WAN 实时抓包体检 (${secs}s)`, wire_pen >= 10 ? 'fail' : 'warn', wire_pen,
+				`抓包 ${cap.ipv4_pkts} IPv4 / ${cap.ipv6_pkts} IPv6 发现问题：` + join('；', wire_errs));
+		}
+	}
+} else {
+	add_check('live_wire', 'WAN 实时抓包体检', 'warn', 0, '未执行实时抓包（secs=0 或未安装 tcpdump / 无 WAN 网卡）');
+}
+
+let grade = 'A+';
+if (score < 60) grade = 'D';
+else if (score < 75) grade = 'C';
+else if (score < 88) grade = 'B';
+else if (score < 96) grade = 'A';
+
+print(sprintf('%J\n', {
+	ok: true,
+	timestamp: trim(run_cmd("date '+%Y-%m-%d %H:%M:%S'")),
+	score,
+	grade,
+	mode: cg_mode,
+	target_ttl,
+	offload_trap,
+	offload_issues,
+	capture: cap,
+	checks
+}));

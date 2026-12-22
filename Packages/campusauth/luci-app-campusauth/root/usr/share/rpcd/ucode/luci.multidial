@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// In-process rpcd ucode backend for Single-Line Multi-Dial (macvlan + ESurfingClient + CampusMWAN eBPF).
+// In-process rpcd ucode backend for Single-Line Multi-Dial
+// Supports ESurfingClient, WebLogin (Srun4K/Ruijie/Dr.COM/WISPr), and pure DHCP multi-dial.
 
 'use strict';
 
@@ -7,8 +8,14 @@ import { popen } from 'fs';
 import { cursor } from 'uci';
 
 const VALID_MODES = { both: true, wired: true, wireless: true };
+const VALID_PROTOS = { esurfing: true, weblogin: true, dhcp_only: true };
+const VALID_OUI = { vendor: true, local: true };
 const VALID_BALANCE = { weighted: true, failover: true, lowest_rtt: true };
 const VALID_STICKY = { flow: true, dst: true, src: true, none: true };
+const VALID_WL_PRESET = {
+	srun4k: true, ruijie_eportal: true, drcom_web: true, srun: true,
+	wispr: true, generic_get: true, generic_post: true, custom_script: true
+};
 
 function run_ctl_json(arg) {
 	const p = popen(`/usr/bin/multidial-ctl ${arg} 2>/dev/null`, 'r');
@@ -19,7 +26,6 @@ function run_ctl_json(arg) {
 	try {
 		return json(out);
 	} catch (e) {
-		// Defense-in-depth: parse last JSON line if any child printed a stray message
 		const lines = split(out, '\n');
 		for (let i = length(lines) - 1; i >= 0; i--) {
 			const ln = trim(lines[i]);
@@ -41,29 +47,57 @@ const methods = {
 	save_and_apply: {
 		args: {
 			enabled: false,
+			auth_proto: 'esurfing',
 			mode: 'both',
+			dhcp_count: 2,
 			parent_iface: 'wan',
+			mac_oui_mode: 'vendor',
 			balance_mode: 'weighted',
 			sticky_mode: 'flow',
+			wl_preset: 'srun4k',
+			wl_login_url: '',
+			wl_post_data: '',
+			wl_check_url: 'http://connect.rom.miui.com/generate_204',
+			wl_srun_ac_id: '1',
 			tabs: {}
 		},
 		call: function(req) {
 			const args = req.args ?? {};
 			const enabled = args.enabled ? '1' : '0';
+			const auth_proto = VALID_PROTOS[args.auth_proto] ? args.auth_proto : 'esurfing';
 			const mode = VALID_MODES[args.mode] ? args.mode : 'both';
+			let dhcp_count = int(args.dhcp_count ?? 2);
+			if (dhcp_count < 2) dhcp_count = 2;
+			if (dhcp_count > 10) dhcp_count = 10;
+			const mac_oui_mode = VALID_OUI[args.mac_oui_mode] ? args.mac_oui_mode : 'vendor';
 			const balance_mode = VALID_BALANCE[args.balance_mode] ? args.balance_mode : 'weighted';
 			const sticky_mode = VALID_STICKY[args.sticky_mode] ? args.sticky_mode : 'flow';
 			let parent_iface = args.parent_iface ?? 'wan';
 			if (!match(parent_iface, /^[A-Za-z0-9_.-]{1,32}$/)) parent_iface = 'wan';
 
+			const wl_preset = VALID_WL_PRESET[args.wl_preset] ? args.wl_preset : 'srun4k';
+			const wl_login_url = substr(trim('' + (args.wl_login_url ?? '')), 0, 512);
+			const wl_post_data = substr(trim('' + (args.wl_post_data ?? '')), 0, 512);
+			const wl_check_url = substr(trim('' + (args.wl_check_url ?? 'http://connect.rom.miui.com/generate_204')), 0, 256) || 'http://connect.rom.miui.com/generate_204';
+			let wl_srun_ac_id = trim('' + (args.wl_srun_ac_id ?? '1'));
+			if (!match(wl_srun_ac_id, /^\d{1,6}$/)) wl_srun_ac_id = '1';
+
 			const u = cursor();
 			u.load('multidial');
 			u.set('multidial', 'main', 'global');
 			u.set('multidial', 'main', 'enabled', enabled);
+			u.set('multidial', 'main', 'auth_proto', auth_proto);
 			u.set('multidial', 'main', 'mode', mode);
+			u.set('multidial', 'main', 'dhcp_count', `${dhcp_count}`);
 			u.set('multidial', 'main', 'parent_iface', parent_iface);
+			u.set('multidial', 'main', 'mac_oui_mode', mac_oui_mode);
 			u.set('multidial', 'main', 'balance_mode', balance_mode);
 			u.set('multidial', 'main', 'sticky_mode', sticky_mode);
+			u.set('multidial', 'main', 'wl_preset', wl_preset);
+			u.set('multidial', 'main', 'wl_login_url', wl_login_url);
+			u.set('multidial', 'main', 'wl_post_data', wl_post_data);
+			u.set('multidial', 'main', 'wl_check_url', wl_check_url);
+			u.set('multidial', 'main', 'wl_srun_ac_id', wl_srun_ac_id);
 
 			const tabs = (type(args.tabs) == 'object') ? args.tabs : {};
 			for (let m in ['both', 'wired', 'wireless']) {

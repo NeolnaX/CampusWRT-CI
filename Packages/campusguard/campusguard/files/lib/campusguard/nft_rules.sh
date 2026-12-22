@@ -465,7 +465,8 @@ cg_apply_nft_rules() {
 		if [ "$ipv6_guard" = "0" ] && [ "$ipv6_nat66" = "1" ]; then
 			echo "    chain postrouting_nat66 {"
 			echo "        type nat hook postrouting priority srcnat; policy accept;"
-			echo "        iifname ${lan_in_expr} oifname != ${non_wan_out} ip6 daddr != { ::1/128, fc00::/7, fe80::/10, ff00::/8 } masquerade"
+			echo "        iifname ${lan_in_expr} oifname != ${non_wan_out} ip6 daddr != { ::1/128, fc00::/7, fe80::/10, ff00::/8 } counter masquerade comment \"cg_nat66\""
+			echo "        ip6 saddr fc00::/7 oifname != ${non_wan_out} ip6 daddr != { ::1/128, fc00::/7, fe80::/10, ff00::/8 } counter masquerade comment \"cg_nat66_ula\""
 			echo "    }"
 		fi
 
@@ -533,6 +534,7 @@ cg_apply_nft_rules() {
 		if [ "$icmp_filter" = "1" ]; then
 			echo "        oifname != ${non_wan_out} icmp type destination-unreachable icmp code frag-needed accept"
 			echo "        oifname != ${non_wan_out} icmp type { destination-unreachable, redirect } counter drop comment \"cg_icmp\""
+			[ "$ipv6_guard" = "0" ] && echo "        oifname != ${non_wan_out} icmpv6 type { nd-redirect, destination-unreachable } counter drop comment \"cg_icmp6\""
 		fi
 		if [ "$icmp_drop_low_ttl" = "1" ]; then
 			echo "        iifname ${lan_in_expr} icmp type echo-request ip ttl < 70 counter drop comment \"cg_icmp\""
@@ -597,6 +599,7 @@ cg_apply_nft_rules() {
 		if [ "$icmp_filter" = "1" ]; then
 			echo "        oifname != ${non_wan_out} icmp type destination-unreachable icmp code frag-needed accept"
 			echo "        oifname != ${non_wan_out} icmp type { destination-unreachable, redirect } drop"
+			[ "$ipv6_guard" = "0" ] && echo "        oifname != ${non_wan_out} icmpv6 type nd-redirect drop"
 		fi
 		echo "    }"
 
@@ -688,7 +691,7 @@ cg_apply_nft_rules() {
 			local ttl_cond="" hop_cond=""
 			if [ "$tracert" = "1" ]; then
 				ttl_cond="ip ttl > 32 ip ttl < 250 "
-				hop_cond="ip6 hoplimit > 32 ip6 hoplimit < 250 "
+				hop_cond="ip6 hoplimit > 4 ip6 hoplimit < 250 "
 			fi
 			if [ "$mode" = "dual_split" ]; then
 				if [ -n "$wan_pc_dev" ]; then

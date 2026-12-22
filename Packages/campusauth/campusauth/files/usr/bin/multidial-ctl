@@ -1,19 +1,42 @@
 #!/usr/bin/ucode
 // SPDX-License-Identifier: MIT
-// Single-Line Multi-Dial Orchestrator: macvlan + netifd + firewall + ESurfingClient + CampusMWAN (eBPF)
+// Single-Line Multi-Dial Orchestrator:
+// macvlan (real vendor OUI or local MAC) + netifd + firewall +
+// ESurfingClient / WebLogin (Srun4K/Ruijie/Dr.COM/WISPr) / Pure-DHCP + CampusMWAN (eBPF)
 
 'use strict';
 
-import { readfile, writefile, lsdir, stat } from 'fs';
+import { readfile, writefile, lsdir, stat, unlink } from 'fs';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
 
 const MODES = ['both', 'wired', 'wireless'];
+const AUTH_PROTOS = ['esurfing', 'weblogin', 'dhcp_only'];
+const OUI_MODES = ['vendor', 'local'];
 const MAX_SLOTS = 10;
 const MWAN_MARK_SHIFT = 26;
+const MD_WL_DIR = '/tmp/campusauth/md_wl';
+
+// Global-unicast real NIC vendor OUIs (bit 0 = 0 unicast, bit 1 = 0 globally administered)
+// avoids 02: locally-administered MAC filtering on strict campus switches.
+const PC_OUIS = [
+	'00:e0:4c', 'a4:bb:6d', 'd8:bb:c1', '18:c0:4d', '70:85:c2',
+	'04:d9:f5', '30:9c:23', 'b4:2e:99', '4c:ed:fb', 'f4:b5:20'
+];
+const MOBILE_OUIS = [
+	'ac:c1:ee', '50:ec:50', '64:cc:2e', '48:2c:a0', 'dc:d9:16',
+	'e4:47:90', '9c:2e:a1', '34:80:b3', 'f8:a4:5f', '88:b1:11'
+];
+
+const WIN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+const AND_UA = 'Mozilla/5.0 (Linux; Android 15; 24129PN74C) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36';
 
 function run_quiet(argv) {
 	return system(['/bin/sh', '-c', '"$@" >/dev/null 2>&1', '_', ...argv]);
+}
+
+function sh_sq(s) {
+	return "'" + replace('' + (s ?? ''), "'", "'\\''") + "'";
 }
 
 function slot_fwmark_hex(slot) {
@@ -64,6 +87,61 @@ function read_esurfing_running_accounts() {
 	return running;
 }
 
+function read_weblogin_running_ifaces() {
+	const running = {};
+	const entries = lsdir(MD_WL_DIR) ?? [];
+	for (let f in entries) {
+		const m = match(f, /^(md_[wm]\d+)\.pid$/);
+		if (!m) continue;
+		const pid = int(trim(readfile(`${MD_WL_DIR}/${f}`) || '0'));
+		if (pid > 1 && stat(`/proc/${pid}`)) {
+			running[m[1]] = pid;
+		}
+	}
+	return running;
+}
+
+function stop_weblogin_workers() {
+	const entries = lsdir(MD_WL_DIR) ?? [];
+	for (let f in entries) {
+		if (match(f, /\.pid$/)) {
+			const pid = int(trim(readfile(`${MD_WL_DIR}/${f}`) || '0'));
+			if (pid > 1) run_quiet(['kill', `${pid}`]);
+		}
+		unlink(`${MD_WL_DIR}/${f}`);
+	}
+}
+
+function start_weblogin_workers(cfg, lines) {
+	stop_weblogin_workers();
+	if (!cfg.enabled || cfg.auth_proto != 'weblogin' || length(lines) == 0) return;
+	run_quiet(['mkdir', '-p', MD_WL_DIR]);
+	run_quiet(['chmod', '700', MD_WL_DIR]);
+
+	for (let l in lines) {
+		const env_path = `${MD_WL_DIR}/${l.iface}.env`;
+		const pid_path = `${MD_WL_DIR}/${l.iface}.pid`;
+		const ua = (l.role == 'wireless') ? AND_UA : WIN_UA;
+		const content =
+			`preset=${sh_sq(cfg.wl_preset)}\n` +
+			`iface=${sh_sq(l.iface)}\n` +
+			`username=${sh_sq(l.username)}\n` +
+			`password=${sh_sq(l.password)}\n` +
+			`login_url=${sh_sq(cfg.wl_login_url)}\n` +
+			`post_data=${sh_sq(cfg.wl_post_data)}\n` +
+			`check_url=${sh_sq(cfg.wl_check_url)}\n` +
+			`srun_ac_id=${sh_sq(cfg.wl_srun_ac_id)}\n` +
+			`ua=${sh_sq(ua)}\n` +
+			`interval=60\n` +
+			`MD_PID_FILE=${sh_sq(pid_path)}\n`;
+		writefile(env_path, content);
+		run_quiet(['chmod', '600', env_path]);
+		system(['/bin/sh', '-c',
+			`/lib/campusauth/weblogin_runner.sh --md-env ${sh_sq(env_path)} >/dev/null 2>&1 &`
+		]);
+	}
+}
+
 function resolve_parent_dev(u_net, parent_iface) {
 	let dev = u_net.get('network', parent_iface, 'device') || u_net.get('network', parent_iface, 'ifname') || '';
 	if (!dev || match(dev, /^md[wm]\d+$/)) {
@@ -74,12 +152,21 @@ function resolve_parent_dev(u_net, parent_iface) {
 	return dev;
 }
 
-function derive_mac(parent_dev, role_byte, idx) {
+function derive_mac(parent_dev, role, role_byte, idx, oui_mode) {
 	let raw = trim(readfile(`/sys/class/net/${parent_dev}/address`) || '02:ca:10:00:00:01');
 	let parts = split(raw, ':');
 	let b1 = length(parts) >= 6 ? hex(parts[1]) : 0xca;
 	let b2 = length(parts) >= 6 ? hex(parts[2]) : 0x20;
 	let b3 = length(parts) >= 6 ? (hex(parts[3]) ^ hex(parts[5])) : 0x33;
+
+	if (oui_mode == 'vendor') {
+		const pool = (role == 'wireless') ? MOBILE_OUIS : PC_OUIS;
+		const oui = pool[(idx - 1) % length(pool)];
+		const n1 = (b2 ^ (idx * 17) ^ role_byte) & 0xff;
+		const n2 = (b3 ^ (idx * 31) ^ b1) & 0xff;
+		const n3 = ((b1 + idx * 13 + role_byte) & 0xfe) | 0x01;
+		return sprintf('%s:%02x:%02x:%02x', oui, n1, n2, n3);
+	}
 	return sprintf('02:%02x:%02x:%02x:%02x:%02x', b1 & 0xff, b2 & 0xff, b3 & 0xff, role_byte & 0xff, idx & 0xff);
 }
 
@@ -87,14 +174,27 @@ function load_multidial_config() {
 	const u = cursor();
 	u.load('multidial');
 	const enabled = (u.get('multidial', 'main', 'enabled') == '1');
+	let auth_proto = u.get('multidial', 'main', 'auth_proto') || 'esurfing';
+	if (!(auth_proto in AUTH_PROTOS)) auth_proto = 'esurfing';
 	let mode = u.get('multidial', 'main', 'mode') || 'both';
 	if (!(mode in MODES)) mode = 'both';
+	let dhcp_count = int(u.get('multidial', 'main', 'dhcp_count') || '2');
+	if (dhcp_count < 2) dhcp_count = 2;
+	if (dhcp_count > 10) dhcp_count = 10;
 	const parent_iface = u.get('multidial', 'main', 'parent_iface') || 'wan';
+	let mac_oui_mode = u.get('multidial', 'main', 'mac_oui_mode') || 'vendor';
+	if (!(mac_oui_mode in OUI_MODES)) mac_oui_mode = 'vendor';
 	let balance_mode = u.get('multidial', 'main', 'balance_mode') || 'weighted';
 	if (!(balance_mode in ['weighted', 'failover', 'lowest_rtt'])) balance_mode = 'weighted';
 	let sticky_mode = u.get('multidial', 'main', 'sticky_mode') || 'flow';
 	if (!(sticky_mode in ['flow', 'dst', 'src', 'none'])) sticky_mode = 'flow';
 	const probe_targets = u.get('multidial', 'main', 'probe_targets') || '223.5.5.5:53,119.29.29.29:53';
+
+	const wl_preset = u.get('multidial', 'main', 'wl_preset') || 'srun4k';
+	const wl_login_url = u.get('multidial', 'main', 'wl_login_url') || '';
+	const wl_post_data = u.get('multidial', 'main', 'wl_post_data') || '';
+	const wl_check_url = u.get('multidial', 'main', 'wl_check_url') || 'http://connect.rom.miui.com/generate_204';
+	const wl_srun_ac_id = u.get('multidial', 'main', 'wl_srun_ac_id') || '1';
 
 	const tabs = { both: [], wired: [], wireless: [] };
 	for (let m in MODES) {
@@ -106,13 +206,43 @@ function load_multidial_config() {
 		}
 	}
 
-	return { enabled, mode, parent_iface, balance_mode, sticky_mode, probe_targets, tabs };
+	return {
+		enabled, auth_proto, mode, dhcp_count, parent_iface, mac_oui_mode,
+		balance_mode, sticky_mode, probe_targets,
+		wl_preset, wl_login_url, wl_post_data, wl_check_url, wl_srun_ac_id,
+		tabs
+	};
 }
 
 function build_active_lines(cfg) {
 	const lines = [];
-	const rows = cfg.tabs[cfg.mode] ?? [];
 	let slot = 0;
+
+	if (cfg.auth_proto == 'dhcp_only') {
+		for (let i = 1; i <= cfg.dhcp_count; i++) {
+			push(lines, {
+				slot,
+				account_idx: slot + 1,
+				row_idx: i,
+				role: 'wired',
+				role_label: `线路${i}`,
+				channel: 1,
+				vendorid: 'MSFT 5.0',
+				iface: `md_w${i}`,
+				dev: `mdw${i}`,
+				role_byte: 0x11,
+				username: '',
+				password: '',
+				metric: 10 + slot * 10,
+				table_id: 1000 + slot,
+				fwmark: slot_fwmark_hex(slot)
+			});
+			slot++;
+		}
+		return lines;
+	}
+
+	const rows = cfg.tabs[cfg.mode] ?? [];
 	for (let r in rows) {
 		if (!r.username || !r.password) continue;
 		if (cfg.mode == 'both' || cfg.mode == 'wired') {
@@ -241,7 +371,6 @@ function sync_campusmwan(cfg, lines) {
 	const u = cursor();
 	u.load('campusmwan');
 
-	// Remove previous multidial-managed WAN entries (md_*)
 	const old_sids = [];
 	u.foreach('campusmwan', 'interface', (s) => {
 		if (match(s['.name'], /^md_[wm]\d+$/)) push(old_sids, s['.name']);
@@ -249,14 +378,12 @@ function sync_campusmwan(cfg, lines) {
 	for (let sid in old_sids) u.delete('campusmwan', sid);
 
 	if (!cfg.enabled || length(lines) == 0) {
-		// Restore default single-WAN state and stop multidial balancing
 		u.set('campusmwan', 'main', 'enabled', '0');
 		u.commit('campusmwan');
 		run_quiet(['/etc/init.d/campusmwan', 'stop']);
 		return;
 	}
 
-	// Disable non-md interfaces while single-line multidial owns the WAN pool
 	u.foreach('campusmwan', 'interface', (s) => {
 		if (!match(s['.name'], /^md_[wm]\d+$/)) {
 			u.set('campusmwan', s['.name'], 'enabled', '0');
@@ -310,7 +437,7 @@ function apply_multidial() {
 	if (cfg.enabled && length(lines) > 0) {
 		for (let l in lines) {
 			const dev_sid = `dev_${l.iface}`;
-			const mac = derive_mac(parent_dev, l.role_byte, l.row_idx);
+			const mac = derive_mac(parent_dev, l.role, l.role_byte, l.row_idx, cfg.mac_oui_mode);
 
 			u_net.set('network', dev_sid, 'device');
 			u_net.set('network', dev_sid, 'type', 'macvlan');
@@ -341,20 +468,31 @@ function apply_multidial() {
 	// 4. Sync CampusMWAN first (installs ip rule fwmark <mark>/0xfc000000 -> table 1000+slot)
 	sync_campusmwan(cfg, lines);
 
-	// 5. Generate ESurfingClient.json and start/stop esurfingclient
-	update_esurfing_json(cfg.enabled && length(lines) > 0, lines);
-	if (stat('/etc/init.d/esurfingclient')) {
-		if (cfg.enabled && length(lines) > 0) {
+	// 5. Orchestrate selected authentication protocol
+	const active_run = cfg.enabled && length(lines) > 0;
+	if (active_run && cfg.auth_proto == 'esurfing') {
+		stop_weblogin_workers();
+		update_esurfing_json(true, lines);
+		if (stat('/etc/init.d/esurfingclient')) {
 			run_quiet(['/etc/init.d/esurfingclient', 'restart']);
-		} else {
-			run_quiet(['/etc/init.d/esurfingclient', 'stop']);
 		}
+	} else if (active_run && cfg.auth_proto == 'weblogin') {
+		update_esurfing_json(false, []);
+		if (stat('/etc/init.d/esurfingclient')) run_quiet(['/etc/init.d/esurfingclient', 'stop']);
+		start_weblogin_workers(cfg, lines);
+	} else {
+		// Disabled or pure DHCP-only multi-dial
+		stop_weblogin_workers();
+		update_esurfing_json(false, []);
+		if (stat('/etc/init.d/esurfingclient')) run_quiet(['/etc/init.d/esurfingclient', 'stop']);
 	}
 
 	return {
 		ok: true,
 		enabled: cfg.enabled,
+		auth_proto: cfg.auth_proto,
 		mode: cfg.mode,
+		mac_oui_mode: cfg.mac_oui_mode,
 		parent_dev,
 		line_count: length(lines)
 	};
@@ -369,9 +507,11 @@ function get_status() {
 	const active_lines = cfg.enabled ? build_active_lines(cfg) : [];
 	const net_dump = read_netifd_dump();
 	const mwan_stats = read_mwan_stats();
-	const auth_procs = read_esurfing_running_accounts();
+	const es_procs = (cfg.auth_proto == 'esurfing') ? read_esurfing_running_accounts() : {};
+	const wl_procs = (cfg.auth_proto == 'weblogin') ? read_weblogin_running_ifaces() : {};
 
 	const by_row = {};
+	const dhcp_lines_out = [];
 	let ip_ready = 0;
 	let auth_running = 0;
 	let mwan_online = 0;
@@ -380,7 +520,14 @@ function get_status() {
 		const nst = net_dump[l.iface];
 		const ip = nst?.['ipv4-address']?.[0]?.address || '';
 		const has_ip = (ip != '');
-		const is_auth = (auth_procs[l.account_idx] != null);
+		let is_auth = false;
+		if (cfg.auth_proto == 'esurfing') {
+			is_auth = (es_procs[l.account_idx] != null);
+		} else if (cfg.auth_proto == 'weblogin') {
+			is_auth = (wl_procs[l.iface] != null);
+		} else {
+			is_auth = has_ip;
+		}
 		const mw = mwan_stats[l.iface];
 		const is_online = (mw?.up == true);
 
@@ -388,18 +535,25 @@ function get_status() {
 		if (is_auth) auth_running++;
 		if (is_online) mwan_online++;
 
-		if (!by_row[l.row_idx]) by_row[l.row_idx] = [];
-		push(by_row[l.row_idx], {
+		const mac = trim(readfile(`/sys/class/net/${l.dev}/address`) || '');
+		const item = {
 			role: l.role,
 			role_label: l.role_label,
 			iface: l.iface,
 			dev: l.dev,
+			mac,
 			ip,
 			auth_running: is_auth,
 			mwan_online: is_online,
 			rtt_ms: mw?.rtt_ms ?? 0,
 			fwmark: l.fwmark
-		});
+		};
+		if (cfg.auth_proto == 'dhcp_only') {
+			push(dhcp_lines_out, item);
+		} else {
+			if (!by_row[l.row_idx]) by_row[l.row_idx] = [];
+			push(by_row[l.row_idx], item);
+		}
 	}
 
 	const rows_out = {};
@@ -410,18 +564,26 @@ function get_status() {
 				idx: r.idx,
 				username: r.username,
 				password: r.password,
-				lines: (m == cfg.mode) ? (by_row[r.idx] ?? []) : []
+				lines: (cfg.auth_proto != 'dhcp_only' && m == cfg.mode) ? (by_row[r.idx] ?? []) : []
 			});
 		}
 	}
 
 	return {
 		enabled: cfg.enabled,
+		auth_proto: cfg.auth_proto,
 		mode: cfg.mode,
+		dhcp_count: cfg.dhcp_count,
 		parent_iface: cfg.parent_iface,
 		parent_dev,
+		mac_oui_mode: cfg.mac_oui_mode,
 		balance_mode: cfg.balance_mode,
 		sticky_mode: cfg.sticky_mode,
+		wl_preset: cfg.wl_preset,
+		wl_login_url: cfg.wl_login_url,
+		wl_post_data: cfg.wl_post_data,
+		wl_check_url: cfg.wl_check_url,
+		wl_srun_ac_id: cfg.wl_srun_ac_id,
 		esurfing_installed: (stat('/usr/bin/esurfingclient') != null),
 		mwan_installed: (stat('/usr/bin/mwan-core') != null),
 		summary: {
@@ -430,6 +592,7 @@ function get_status() {
 			auth_running,
 			mwan_online
 		},
+		dhcp_lines: dhcp_lines_out,
 		tabs: rows_out
 	};
 }

@@ -222,6 +222,21 @@ do_repair() {
 			/usr/bin/campus-auto-ifup >/dev/null 2>&1 &
 			echo '{"ok":true,"action":"auto_ifup"}'
 			;;
+		fix_offload)
+			uci -q set campusguard.main.flow_offload_mode='strict'
+			uci -q set campusguard.main.disable_flow_offload='1'
+			uci -q commit campusguard
+			uci -q set firewall.@defaults[0].flow_offloading='0'
+			uci -q set firewall.@defaults[0].flow_offloading_hw='0'
+			uci -q commit firewall
+			if [ -x /etc/init.d/qca-nss-ecm ]; then
+				/etc/init.d/qca-nss-ecm stop >/dev/null 2>&1 || true
+				/etc/init.d/qca-nss-ecm disable >/dev/null 2>&1 || true
+			fi
+			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			/etc/init.d/campusguard restart >/dev/null 2>&1 || true
+			echo '{"ok":true,"action":"fix_offload"}'
+			;;
 		*)
 			echo '{"ok":false,"error":"unknown_action"}'
 			return 1

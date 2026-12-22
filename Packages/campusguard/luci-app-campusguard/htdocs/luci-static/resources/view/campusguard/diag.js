@@ -5,6 +5,7 @@
 'require campusguard.ui as cgui';
 
 var callDiag = rpc.declare({ object: 'luci.campusguard', method: 'diag', expect: {} });
+var callAudit = rpc.declare({ object: 'luci.campusguard', method: 'live_audit', params: [ 'seconds' ], expect: {} });
 var callRepair = rpc.declare({ object: 'luci.campusguard', method: 'repair', params: [ 'action' ], expect: {} });
 var callWizard = rpc.declare({
 	object: 'luci.campusguard',
@@ -128,6 +129,98 @@ return view.extend({
 			});
 		};
 
+		/* Live WAN anti-detection audit UI */
+		var auditSecSel = E('select', { 'class': 'cbi-input-select', 'style': 'height:30px;font-size:12px;' }, [
+			E('option', { 'value': '3' }, '3 秒快速抓包'),
+			E('option', { 'value': '5', 'selected': 'selected' }, '5 秒标准体检'),
+			E('option', { 'value': '10' }, '10 秒深度体检')
+		]);
+		var auditScoreHost = E('div', { 'class': 'cw-btn-group' }, [cgui.pill('muted', '待体检', false)]);
+		var auditTrapBanner = E('div', { 'style': 'display:none;margin-bottom:10px;padding:10px 14px;border-radius:8px;border:1px solid rgba(239,68,68,.45);background:rgba(239,68,68,.1);font-size:12.5px;' });
+		var auditTableHost = E('div', {}, [
+			E('div', { 'style': 'font-size:12.5px;opacity:.72;padding:8px 2px;' },
+				'点击右侧「开始防检测体检」，路由器将实时检查硬件卸载旁路陷阱、IPv6 泄漏并抓包验证出站 TTL / IPID / DSCP / SYN TS 归一率。')
+		]);
+		var auditRunning = false;
+
+		var renderAudit = function(res) {
+			if (!res || !res.ok) {
+				auditScoreHost.innerHTML = '';
+				auditScoreHost.appendChild(cgui.pill('err', '体检失败'));
+				return;
+			}
+			var sc = Number(res.score) || 0;
+			var tone = sc >= 90 ? 'ok' : (sc >= 75 ? 'warn' : 'err');
+			auditScoreHost.innerHTML = '';
+			auditScoreHost.appendChild(cgui.pill(tone, '防检测得分 ' + sc + ' / 100 · ' + (res.grade || '-')));
+			auditScoreHost.appendChild(E('span', { 'style': 'font-size:12px;opacity:.68;' }, '时间：' + (res.timestamp || '-')));
+
+			if (res.offload_trap) {
+				auditTrapBanner.style.display = '';
+				auditTrapBanner.innerHTML = '';
+				auditTrapBanner.appendChild(E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;' }, [
+					E('span', {}, '⚠ 检测到硬件卸载旁路陷阱：' + (res.offload_issues || []).join('、') + '（可能绕过 eBPF/NFQUEUE 导致校园网检测特征漏出）'),
+					E('button', {
+						'type': 'button',
+						'class': 'cbi-button cbi-button-negative',
+						'click': function() {
+							runRepair('fix_offload', '一键关闭冲突硬件卸载').then(function() {
+								setTimeout(startAudit, 1800);
+							});
+						}
+					}, '一键关闭冲突硬件卸载')
+				]));
+			} else {
+				auditTrapBanner.style.display = 'none';
+			}
+
+			var rows = (res.checks || []).map(function(it) {
+				return E('tr', {}, [
+					E('td', { 'style': 'font-weight:600;white-space:nowrap;' }, it.name || it.id),
+					E('td', { 'style': 'width:86px;' }, stepPill(it.status)),
+					E('td', { 'style': 'width:68px;text-align:center;' }, it.penalty > 0 ? ('-' + it.penalty) : '满分'),
+					E('td', { 'class': 'cw-mono', 'style': 'opacity:.88;' }, it.detail || '')
+				]);
+			});
+			auditTableHost.innerHTML = '';
+			auditTableHost.appendChild(E('div', { 'style': 'overflow-x:auto;' }, [
+				E('table', { 'class': 'cw-tbl' }, [
+					E('thead', {}, E('tr', {}, [
+						E('th', {}, _('防检测体检维度')),
+						E('th', {}, _('结果')),
+						E('th', { 'style': 'text-align:center;' }, _('扣分')),
+						E('th', {}, _('实测详情'))
+					])),
+					E('tbody', {}, rows)
+				])
+			]));
+		};
+
+		var auditBtn = E('button', {
+			'type': 'button',
+			'class': 'cbi-button cbi-button-apply',
+			'click': function() { startAudit(); }
+		}, _('开始防检测体检'));
+
+		var startAudit = function() {
+			if (auditRunning) return;
+			auditRunning = true;
+			auditBtn.disabled = true;
+			var sec = parseInt(auditSecSel.value, 10) || 5;
+			auditBtn.textContent = '正在抓包体检 (' + sec + 's)...';
+			callAudit(sec).then(function(res) {
+				auditRunning = false;
+				auditBtn.disabled = false;
+				auditBtn.textContent = '开始防检测体检';
+				renderAudit(res);
+			}).catch(function(err) {
+				auditRunning = false;
+				auditBtn.disabled = false;
+				auditBtn.textContent = '开始防检测体检';
+				ui.addNotification(null, E('p', '实时体检调用失败：' + String(err)), 'error');
+			});
+		};
+
 		return E('div', { 'class': 'cw-page' }, [
 			E('div', { 'class': 'cw-hero' }, [
 				E('div', {}, [
@@ -196,6 +289,16 @@ return view.extend({
 					])
 				]),
 				diagContainer
+			]),
+
+			/* 三、实时出站抓包防检测体检与硬件卸载排查 */
+			E('div', { 'class': 'cw-card', 'style': 'margin-top:14px;' }, [
+				E('div', { 'class': 'cw-toolbar' }, [
+					E('h3', { 'class': 'cw-card-title' }, _('三、实时出站抓包防检测体检（0–100 打分）')),
+					E('div', { 'class': 'cw-btn-group' }, [auditScoreHost, auditSecSel, auditBtn])
+				]),
+				auditTrapBanner,
+				auditTableHost
 			])
 		]);
 	},

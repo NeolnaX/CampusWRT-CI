@@ -4,7 +4,7 @@
 
 case "$1" in
 	list)
-		echo '{"status":{},"capture":{"seconds":5},"reload":{},"diag":{},"clients":{},"repair":{"action":"restart_campusguard"},"apply_wizard":{"mode":"single_pc","auth":"none","username":"","password":"","province":"chongqing","esurfing_profile":"hubei_mac"}}'
+		echo '{"status":{},"capture":{"seconds":5},"live_audit":{"seconds":5},"reload":{},"diag":{},"clients":{},"repair":{"action":"restart_campusguard"},"apply_wizard":{"mode":"single_pc","auth":"none","username":"","password":"","province":"chongqing","esurfing_profile":"hubei_mac"}}'
 		;;
 	call)
 		case "$2" in
@@ -19,6 +19,15 @@ case "$1" in
 				esac
 				[ "$secs" -gt 15 ] && secs=15
 				/usr/bin/campusguard-verify --json --capture "$secs"
+				;;
+			live_audit)
+				input="$(cat)"
+				secs="$(printf '%s' "$input" | jsonfilter -e '@.seconds' 2>/dev/null || echo 5)"
+				case "$secs" in
+					''|*[!0-9]*) secs=5 ;;
+				esac
+				[ "$secs" -gt 15 ] && secs=15
+				/usr/bin/campusguard-audit "$secs"
 				;;
 			reload)
 				/etc/init.d/campusguard reload >/dev/null 2>&1

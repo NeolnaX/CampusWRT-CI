@@ -269,6 +269,7 @@ if [ -d "$PACKAGE_PATH/campusguard" ]; then
 		"$PACKAGE_PATH/campusguard/campusguard/files/etc/uci-defaults/99-campusguard" \
 		"$PACKAGE_PATH/campusguard/campusguard/files/lib/campusguard/portal_keepalive.sh" \
 		"$PACKAGE_PATH/campusguard/campusguard/files/usr/bin/campusguard-verify" \
+		"$PACKAGE_PATH/campusguard/campusguard/files/usr/bin/campusguard-audit" \
 		"$PACKAGE_PATH/campusguard/campusguard/files/usr/bin/campus-diag" \
 		"$PACKAGE_PATH/campusguard/luci-app-campusguard/root/usr/libexec/rpcd/luci.campusguard"
 fi

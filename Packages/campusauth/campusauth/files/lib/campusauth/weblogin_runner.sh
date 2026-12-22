@@ -10,16 +10,26 @@
 
 ROLE="primary"
 ONCE=0
-for arg in "$@"; do
-	case "$arg" in
+MD_ENV=""
+while [ $# -gt 0 ]; do
+	case "$1" in
 		secondary) ROLE="secondary" ;;
 		primary)   ROLE="primary" ;;
 		--once)    ONCE=1 ;;
+		--md-env)
+			shift
+			MD_ENV="${1:-}"
+			ROLE="multidial"
+			;;
 	esac
+	shift
 done
 
 ca_init_runtime
-if [ "$ROLE" = "secondary" ]; then
+if [ "$ROLE" = "multidial" ] && [ -n "$MD_ENV" ] && [ -r "$MD_ENV" ]; then
+	LOG="/tmp/campusauth/weblogin.log"
+	TAG="md_wl"
+elif [ "$ROLE" = "secondary" ]; then
 	LOG="/tmp/campusauth/weblogin-secondary.log"
 	TAG="weblogin2"
 else
@@ -48,7 +58,13 @@ config_get check_url weblogin check_url "http://connect.rom.miui.com/generate_20
 config_get interval weblogin check_interval "60"
 config_get custom_script weblogin custom_script "/etc/campusauth/weblogin-custom.sh"
 
-if [ "$ROLE" = "secondary" ]; then
+if [ "$ROLE" = "multidial" ] && [ -n "$MD_ENV" ] && [ -r "$MD_ENV" ]; then
+	# shellcheck source=/dev/null
+	. "$MD_ENV"
+	TAG="md_${iface:-wl}"
+	LOG="/tmp/campusauth/weblogin.log"
+	[ -n "${MD_PID_FILE:-}" ] && echo "$$" > "$MD_PID_FILE"
+elif [ "$ROLE" = "secondary" ]; then
 	config_get iface2 weblogin iface2 "wan_mb"
 	config_get preset2 weblogin preset2 ""
 	config_get username2 weblogin username2 ""
@@ -326,6 +342,8 @@ if [ "$ONCE" = "1" ]; then
 fi
 
 while true; do
-	do_login || true
+	if ! do_login; then
+		[ -x /lib/campusauth/notify.sh ] && /lib/campusauth/notify.sh auth_fail "网页认证失败 (${iface})" "WebLogin (${preset}) 在接口 ${iface} 登录失败，请检查账号密码、校园网余额或日志。" >/dev/null 2>&1 &
+	fi
 	sleep "$interval"
 done

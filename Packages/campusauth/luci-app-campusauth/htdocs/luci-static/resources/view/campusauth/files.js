@@ -42,6 +42,7 @@ return view.extend({
 			E('option', { 'value': 'atclient' }, 'ATClient 安朗日志'),
 			E('option', { 'value': 'portalrelay' }, 'PortalRelay 日志'),
 			E('option', { 'value': 'watchdog' }, '看门狗 / 定时断网重连日志'),
+			E('option', { 'value': 'notify' }, '手机 Webhook 推送通知日志'),
 			E('option', { 'value': 'pppoe' }, 'PPPoE Server 日志')
 		]);
 

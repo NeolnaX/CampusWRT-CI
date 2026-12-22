@@ -59,6 +59,7 @@ probe_online() {
 
 trigger_recovery() {
 	log_msg "Connectivity lost (${fail_cnt}/${max_fail} failures) -> executing action=${action}"
+	[ -x /lib/campusauth/notify.sh ] && /lib/campusauth/notify.sh outage "校园网断线告警" "看门狗连续 ${fail_cnt} 次探测失败，已自动触发自愈动作：${action}" >/dev/null 2>&1 &
 	case "$action" in
 		reauth)
 			/etc/init.d/campusauth restart >/dev/null 2>&1 &
@@ -95,7 +96,10 @@ log_msg "Watchdog started (targets='${targets}' check_url='${check_url}' interva
 fail_cnt=0
 while true; do
 	if probe_online; then
-		[ "$fail_cnt" -gt 0 ] && log_msg "Connectivity restored after ${fail_cnt} failed probes"
+		if [ "$fail_cnt" -gt 0 ]; then
+			log_msg "Connectivity restored after ${fail_cnt} failed probes"
+			[ -x /lib/campusauth/notify.sh ] && /lib/campusauth/notify.sh recover "校园网已自动恢复" "看门狗在 ${fail_cnt} 次探测失败后确认外网已恢复连通。" >/dev/null 2>&1 &
+		fi
 		fail_cnt=0
 	else
 		fail_cnt=$((fail_cnt + 1))

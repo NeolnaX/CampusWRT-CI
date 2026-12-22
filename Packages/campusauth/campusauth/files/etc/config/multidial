@@ -1,10 +1,18 @@
 # SPDX-License-Identifier: MIT
-# CampusAuth Single-Line Multi-Dial Configuration (macvlan + ESurfingClient + CampusMWAN eBPF)
+# CampusAuth Single-Line Multi-Dial Configuration (macvlan + ESurfingClient/WebLogin/DHCP + CampusMWAN eBPF)
 
 config global 'main'
 	option enabled '0'
+	option auth_proto 'esurfing'
 	option mode 'both'
+	option dhcp_count '2'
 	option parent_iface 'wan'
+	option mac_oui_mode 'vendor'
 	option balance_mode 'weighted'
 	option sticky_mode 'flow'
 	option probe_targets '223.5.5.5:53,119.29.29.29:53'
+	option wl_preset 'srun4k'
+	option wl_login_url ''
+	option wl_post_data ''
+	option wl_check_url 'http://connect.rom.miui.com/generate_204'
+	option wl_srun_ac_id '1'

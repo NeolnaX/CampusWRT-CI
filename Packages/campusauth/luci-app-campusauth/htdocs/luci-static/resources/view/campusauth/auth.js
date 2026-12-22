@@ -13,6 +13,7 @@ var callPortalRelay = rpc.declare({ object: 'luci.campusauth', method: 'portalre
 var callTestWL = rpc.declare({ object: 'luci.campusauth', method: 'test_weblogin', expect: {} });
 var callTestWL2 = rpc.declare({ object: 'luci.campusauth', method: 'test_weblogin2', expect: {} });
 var callTestES = rpc.declare({ object: 'luci.campusauth', method: 'test_esurfing', expect: {} });
+var callDetectPortal = rpc.declare({ object: 'luci.campusauth', method: 'detect_portal', params: [ 'iface' ], expect: {} });
 
 var PROTOS = [
 	{ id: 'weblogin',    label: 'WebLogin 网页登录',    runKey: 'weblogin' },
@@ -85,6 +86,11 @@ return view.extend({
 					E('div', { 'class': 'cw-hero-actions' }, [
 						caui.pill(cur.wan_ip && cur.wan_ip !== 'none' ? 'ok' : 'warn',
 							'WAN: ' + (cur.wan_ip || '未获 IP') + ' (' + (cur.wan_proto || '-') + ')'),
+						E('button', {
+							'type': 'button',
+							'class': 'cbi-button cbi-button-apply',
+							'click': function() { runPortalDetect(); }
+						}, _('🔍 自动探测校园网')),
 						E('a', {
 							'class': 'cbi-button cbi-button-neutral',
 							'href': L.url('admin', 'network', 'campusmwan')
@@ -133,6 +139,66 @@ return view.extend({
 				var nodes = secNodes[item.id] || [];
 				for (var j = 0; j < nodes.length; j++)
 					nodes[j].style.display = (item.id === pid) ? '' : 'none';
+			});
+		};
+
+		var runPortalDetect = function() {
+			ui.showModal(_('正在探测校园网认证协议...'), [
+				E('p', { 'class': 'spinning' }, _('正在通过 WAN 口发起 204 探针并解析重定向/认证页特征（约 2–5 秒）...'))
+			]);
+			callDetectPortal('wan').then(function(res) {
+				res = res || {};
+				var body = [
+					E('div', { 'style': 'display:grid;gap:8px;margin:8px 0 14px;font-size:13px;' }, [
+						E('div', {}, [E('strong', {}, '识别结果：'), E('span', {}, res.label || '未知')]),
+						E('div', {}, [E('strong', {}, '探测状态：'), E('code', {}, 'HTTP ' + (res.http_code || '000'))]),
+						res.redirect_url ? E('div', { 'style': 'word-break:break-all;' }, [E('strong', {}, '捕获重定向：'), E('code', {}, res.redirect_url)]) : E('span', {}),
+						res.login_url ? E('div', { 'style': 'word-break:break-all;' }, [E('strong', {}, '推荐网关：'), E('code', {}, res.login_url)]) : E('span', {}),
+						E('p', { 'style': 'opacity:.85;margin:4px 0 0;line-height:1.5;' }, res.hint || '')
+					])
+				];
+				var btns = [E('button', { 'class': 'cbi-button cbi-button-neutral', 'click': ui.hideModal }, _('关闭'))];
+				if (res.recommend_tab === 'esurfingclient') {
+					btns.push(' ');
+					btns.push(E('a', {
+						'class': 'cbi-button cbi-button-apply',
+						'href': L.url('admin', 'services', 'campusauth', 'esurfingclient')
+					}, _('前往「广东天翼 (ESurfing)」→')));
+					btns.push(' ');
+					btns.push(E('a', {
+						'class': 'cbi-button cbi-button-positive',
+						'href': L.url('admin', 'network', 'campusmwan')
+					}, _('前往单线多拨 →')));
+				} else if (res.recommend_tab === 'weblogin' && res.preset) {
+					btns.push(' ');
+					btns.push(E('button', {
+						'class': 'cbi-button cbi-button-apply',
+						'click': function() {
+							uci.set('campusauth', 'weblogin', 'preset', res.preset);
+							if (res.login_url) uci.set('campusauth', 'weblogin', 'login_url', res.login_url);
+							if (res.srun_ac_id) uci.set('campusauth', 'weblogin', 'srun_ac_id', res.srun_ac_id);
+							uci.save().then(function() {
+								ui.hideModal();
+								ui.addNotification(null, E('p', _('已自动填入 WebLogin 预设 (' + res.preset + ') 与网关地址，请填写账号密码并保存应用。')), 'info');
+								window.location.reload();
+							});
+						}
+					}, _('一键填入 WebLogin 模板')));
+				} else if (res.recommend_tab) {
+					btns.push(' ');
+					btns.push(E('button', {
+						'class': 'cbi-button cbi-button-apply',
+						'click': function() {
+							ui.hideModal();
+							selectProto(res.recommend_tab);
+						}
+					}, _('切换到推荐标签页')));
+				}
+				body.push(E('div', { 'class': 'right' }, btns));
+				ui.showModal(_('校园网协议自动探测结果'), body);
+			}).catch(function(err) {
+				ui.hideModal();
+				ui.addNotification(null, E('p', _('探测失败：') + String(err)), 'error');
 			});
 		};
 

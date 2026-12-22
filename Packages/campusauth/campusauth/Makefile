@@ -58,6 +58,8 @@ define Package/campusauth/install
 	$(INSTALL_DATA) ./files/lib/campusauth/netsched.sh $(1)/lib/campusauth/netsched.sh
 	$(INSTALL_BIN) ./files/lib/campusauth/watchdog_runner.sh $(1)/lib/campusauth/watchdog_runner.sh
 	$(INSTALL_BIN) ./files/lib/campusauth/pppoe_tools.sh $(1)/lib/campusauth/pppoe_tools.sh
+	$(INSTALL_BIN) ./files/lib/campusauth/detect_portal.sh $(1)/lib/campusauth/detect_portal.sh
+	$(INSTALL_BIN) ./files/lib/campusauth/notify.sh $(1)/lib/campusauth/notify.sh
 	$(INSTALL_BIN) ./files/usr/bin/campusauth-ctl $(1)/usr/bin/campusauth-ctl
 	$(INSTALL_BIN) ./files/usr/bin/multidial-ctl $(1)/usr/bin/multidial-ctl
 	$(INSTALL_BIN) ./files/usr/bin/renewip $(1)/usr/bin/renewip

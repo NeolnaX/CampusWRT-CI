@@ -188,6 +188,12 @@ case "$cmd" in
 	auto-ifup)
 		/usr/bin/campus-auto-ifup
 		;;
+	detect-portal)
+		/lib/campusauth/detect_portal.sh "${1:-wan}"
+		;;
+	test-notify)
+		/lib/campusauth/notify.sh test "CampusWRT 测试推送" "Webhook 手机通知通道测试成功，后续断网、恢复与认证异常将自动推送到此通道。" --force
+		;;
 	log)
 		target="${1:-weblogin}"
 		case "$target" in
@@ -223,6 +229,7 @@ case "$cmd" in
 					weblogin2)   f="/tmp/campusauth/weblogin-secondary.log" ;;
 					portalrelay) f="/tmp/campusauth/portalrelay.log" ;;
 					watchdog)    f="/tmp/campusauth/watchdog.log" ;;
+					notify)      f="/tmp/campusauth/notify.log" ;;
 					pppoe)       f="/tmp/campusauth/pppoe-server.log" ;;
 					*)           f="/tmp/campusauth/weblogin.log" ;;
 				esac

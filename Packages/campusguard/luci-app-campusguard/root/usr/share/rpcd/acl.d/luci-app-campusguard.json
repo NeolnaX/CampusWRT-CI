@@ -4,7 +4,7 @@
     "read": {
       "uci": [ "campusguard", "campusauth", "network", "firewall", "dhcp" ],
       "ubus": {
-        "luci.campusguard": [ "status", "capture", "diag", "clients" ],
+        "luci.campusguard": [ "status", "capture", "live_audit", "diag", "clients" ],
         "luci.campusguard.stats": [ "get" ]
       }
     },

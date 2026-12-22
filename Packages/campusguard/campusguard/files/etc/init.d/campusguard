@@ -11,6 +11,7 @@ STOP=10
 . /lib/campusguard/dual_wan.sh
 . /lib/campusguard/nft_rules.sh
 . /lib/campusguard/dns_rules.sh
+. /lib/campusguard/ipv6_guard.sh
 
 UARF_BIN="/usr/bin/uarf-core"
 UARF_EBPF_OBJ="/usr/lib/uarf/uarf-ebpf"
@@ -283,6 +284,9 @@ start_service() {
 	# 5. DNS telemetry blocklist, AAAA/HTTPS filter, NTP server, campus DHCP DNS passthrough & nftset DPI split
 	cg_apply_dns_rules "$mode" "$dns_telemetry_block" "$dns_filter_aaaa" "$ntp_hijack" "$dpi_split" "$dns_campus_passthrough" "$wan_pc_iface" "$dns_upstream_mode" "$dns_block_httpdns" "$block_pcdn" "$ipv6_guard" "$ipv6_nat66"
 
+	# 5.5 IPv6 LAN RA/DHCPv6 & ULA NAT66 leak guard
+	cg_apply_ipv6_policy "$ipv6_guard" "$ipv6_nat66" "$wan_pc_iface"
+
 	# 6. Launch UARF (NeolnaX/ua2f-rs: Rust NFQUEUE Streaming HTTP DFA + Aya eBPF TCX + DPI Desync)
 	# Only clean up inactive mode's stale stats file so live dashboard never flashes offline on reload.
 	mkdir -p /tmp/campusguard
@@ -419,6 +423,7 @@ stop_service() {
 	cg_clear_policy_routes "$pc_table" "$mb_table"
 	cg_teardown_managed_dual_wan "$wan_mb_iface"
 	cg_clear_dns_rules
+	cg_restore_ipv6_policy
 	rm -f /tmp/campusguard/active_mode /tmp/campusguard/global.sig /tmp/campusguard/clients.sig
 }
 

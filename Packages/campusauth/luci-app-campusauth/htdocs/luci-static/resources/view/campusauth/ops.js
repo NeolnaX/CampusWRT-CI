@@ -8,9 +8,11 @@
 var callApplySched = rpc.declare({ object: 'luci.campusauth', method: 'apply_schedules', expect: {} });
 var callAutoDown = rpc.declare({ object: 'luci.campusauth', method: 'auto_ifdown', expect: {} });
 var callAutoUp = rpc.declare({ object: 'luci.campusauth', method: 'auto_ifup', expect: {} });
+var callTestNotify = rpc.declare({ object: 'luci.campusauth', method: 'test_notify', expect: {} });
 
 var OPS_TABS = [
 	{ id: 'watchdog', label: '断网自愈看门狗' },
+	{ id: 'notify',   label: '手机推送通知' },
 	{ id: 'schedule', label: '定时断网 / 上线计划' },
 	{ id: 'pppoe',    label: 'PPPoE 服务端与中继' }
 ];
@@ -50,8 +52,8 @@ return view.extend({
 		var headerNode = E('div', { 'class': 'cw-page' }, [
 			E('div', { 'class': 'cw-hero' }, [
 				E('div', {}, [
-					E('div', { 'class': 'cw-hero-title' }, _('运维自动化：看门狗 / 定时计划 / PPPoE')),
-					E('p', { 'class': 'cw-hero-desc' }, _('统一管理全协议外网断线自愈看门狗、校园网夜间定时断网/次日重拨计划以及局域网 PPPoE 透传服务。'))
+					E('div', { 'class': 'cw-hero-title' }, _('运维自动化：看门狗 / 推送通知 / 定时计划 / PPPoE')),
+					E('p', { 'class': 'cw-hero-desc' }, _('统一管理全协议外网断线自愈看门狗、断网/认证异常手机 Webhook 推送、夜间定时断网重拨计划以及局域网 PPPoE 工具。'))
 				]),
 				E('div', { 'class': 'cw-hero-actions' }, [
 					E('button', {
@@ -110,6 +112,46 @@ return view.extend({
 		o.value('reauth', _('仅重启 CampusAuth 认证客户端'));
 		o.value('ifup_reauth', _('重连 WAN 接口并重启 CampusAuth（推荐）'));
 		o.value('reboot', _('重启路由器（自带 10 分钟防重启循环保护）'));
+
+		/* 1.5 Webhook Push Notifications */
+		s = m.section(form.NamedSection, 'notify', 'notify', _('断网 / 认证异常手机推送通知（零依赖纯 curl Webhook）'));
+		bindTabSection('notify', s);
+		o = s.option(form.Flag, 'enabled', _('启用手机推送通知')); o.rmempty = false;
+		o = s.option(form.ListValue, 'channel', _('推送通道'));
+		o.value('serverchan', _('Server酱 Turbo（微信推送）'));
+		o.value('pushplus', _('PushPlus（微信/企微推送）'));
+		o.value('feishu', _('飞书群机器人 Webhook'));
+		o.value('dingtalk', _('钉钉群机器人 Webhook'));
+		o.value('telegram', _('Telegram Bot'));
+		o.value('custom', _('自定义 JSON Webhook'));
+		o.default = 'serverchan';
+		o = s.option(form.Value, 'token', _('SendKey / Token / Bot Token'));
+		o.password = true;
+		o.depends('channel', 'serverchan');
+		o.depends('channel', 'pushplus');
+		o.depends('channel', 'telegram');
+		o = s.option(form.Value, 'tg_chat_id', _('Telegram Chat ID'));
+		o.depends('channel', 'telegram');
+		o = s.option(form.Value, 'webhook_url', _('机器人 Webhook URL'));
+		o.placeholder = 'https://open.feishu.cn/open-apis/bot/v2/hook/...';
+		o.depends('channel', 'feishu');
+		o.depends('channel', 'dingtalk');
+		o.depends('channel', 'custom');
+		o = s.option(form.Value, 'cooldown', _('同事件防刷屏冷却时间（秒）'));
+		o.datatype = 'range(30,86400)'; o.default = '300';
+		o = s.option(form.Flag, 'on_outage', _('看门狗检测到断网并触发自愈时推送')); o.rmempty = false; o.default = '1';
+		o = s.option(form.Flag, 'on_recover', _('外网自动恢复连通后推送')); o.rmempty = false; o.default = '1';
+		o = s.option(form.Flag, 'on_auth_fail', _('网页认证登录失败（如欠费/密码错）时推送')); o.rmempty = false; o.default = '1';
+		o = s.option(form.Button, '_test_notify', _('测试推送（请先点底部保存应用）'));
+		o.inputtitle = _('立即发送测试通知');
+		o.inputstyle = 'apply';
+		o.onclick = function() {
+			return callTestNotify().then(function(r) {
+				ui.addNotification(null, E('p', r && r.ok
+					? ('测试推送发送成功（通道=' + r.channel + '，HTTP ' + r.http_code + '）！')
+					: ('测试推送失败：' + ((r && r.error) || '请检查配置与网络连接'))), r && r.ok ? 'info' : 'warning');
+			});
+		};
 
 		/* 2. Schedule */
 		s = m.section(form.GridSection, 'schedule', _('定时断网 / 自动上线 / 定时重启计划'));

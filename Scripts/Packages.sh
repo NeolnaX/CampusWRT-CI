@@ -143,8 +143,9 @@ UPDATE_PACKAGE "campus-qos" "NeolnaX/campus-qos" "main" "" "$(LOOKUP_LOCK_COMMIT
 # 1c. Rust + Aya eBPF Multi-WAN Policy Router (NeolnaX/campus-mwan)
 UPDATE_PACKAGE "campus-mwan" "NeolnaX/campus-mwan" "main" "" "$(LOOKUP_LOCK_COMMIT "NeolnaX/campus-mwan" "main")"
 
-# 2. VIKINGYFY curated packages (homeproxy / sing-box / miniupnpd / luci-app-upnp)
+# 2. VIKINGYFY curated packages (miniupnpd / luci-app-upnp; sing-box / luci-app-homeproxy pruned)
 UPDATE_PACKAGE "viking" "VIKINGYFY/packages" "main" "" "$(LOOKUP_LOCK_COMMIT "VIKINGYFY/packages" "main")" "axonhub gecoosac miniupnpd sing-box luci-app-homeproxy luci-app-upnp luci-app-wolultra"
+rm -rf ./package/packages/sing-box ./package/packages/luci-app-homeproxy
 
 # 2b. Default LuCI Theme & Dashboard (MaoFan: luci-theme-maofan + luci-app-maofan + maofan-data)
 rm -rf ./package/luci-theme-vantage

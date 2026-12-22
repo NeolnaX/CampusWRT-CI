@@ -57,8 +57,9 @@ CONFIG_PACKAGE_https-dns-proxy=y
 # luci-app-https-dns-proxy is intentionally omitted because CampusGuard manages https-dns-proxy directly
 CONFIG_PACKAGE_luci-app-https-dns-proxy=n
 
-# === L2 Optional Tunnel / Game UDP Split (User-Supplied Compliant Node) ===
-CONFIG_PACKAGE_luci-app-homeproxy=y
+# === L2 Optional Tunnel (WireGuard; sing-box / luci-app-homeproxy omitted to save ~20 MB flash & RAM) ===
+CONFIG_PACKAGE_luci-app-homeproxy=n
+CONFIG_PACKAGE_sing-box=n
 CONFIG_PACKAGE_kmod-wireguard=y
 CONFIG_PACKAGE_wireguard-tools=y
 CONFIG_PACKAGE_luci-proto-wireguard=y

@@ -671,10 +671,10 @@ else
 	fail "ARM Single-WAN macvlan cg_wan_mb did not obtain DHCP IP (got: $MACVLAN_CHECK)"
 fi
 
-TOOLS_CHECK="$(vm_ssh 'for b in uarf-core qos-core sing-box https-dns-proxy mentohust minieap dogcom atclient campus-nk-pin campus-srun-sign pppoe-server pppoe-relay campusauth-ctl renewip nft tc tcpdump; do which $b >/dev/null 2>&1 && echo "OK:$b" || echo "MISS:$b"; done' | tr -d '\r')"
+TOOLS_CHECK="$(vm_ssh 'for b in uarf-core qos-core mwan-core esurfingclient https-dns-proxy mentohust minieap dogcom atclient campus-nk-pin campus-srun-sign pppoe-server pppoe-relay campusauth-ctl multidial-ctl renewip nft tc tcpdump; do which $b >/dev/null 2>&1 && echo "OK:$b" || echo "MISS:$b"; done' | tr -d '\r')"
 echo "$TOOLS_CHECK"
 if ! echo "$TOOLS_CHECK" | grep -q "MISS:"; then
-	pass "All bundled binaries verified present (uarf-core, qos-core, sing-box, https-dns-proxy, mentohust, minieap, dogcom, atclient, campus-nk-pin, campus-srun-sign, pppoe-server, pppoe-relay, campusauth-ctl, renewip, nft, tc, tcpdump)"
+	pass "All bundled binaries verified present (uarf-core, qos-core, mwan-core, esurfingclient, https-dns-proxy, mentohust, minieap, dogcom, atclient, campus-nk-pin, campus-srun-sign, pppoe-server, pppoe-relay, campusauth-ctl, multidial-ctl, renewip, nft, tc, tcpdump)"
 else
 	fail "Some binaries missing: $(echo "$TOOLS_CHECK" | grep MISS: | tr '\n' ' ')"
 fi

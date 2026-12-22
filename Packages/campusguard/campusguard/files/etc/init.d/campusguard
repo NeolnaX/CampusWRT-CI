@@ -191,6 +191,14 @@ start_service() {
 	case "$uarf_queues" in ''|*[!0-9]*) uarf_queues=4 ;; esac
 	[ "$uarf_queues" -lt 1 ] && uarf_queues=1
 	[ "$uarf_queues" -gt 16 ] && uarf_queues=16
+	# Auto-cap NFQUEUE worker threads on dual-core routers (e.g. IPQ5018 AX3000T)
+	# so uarf-core never oversubscribes 2 cores with 4 threads.
+	local cpu_cnt
+	cpu_cnt="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 2)"
+	case "$cpu_cnt" in ''|*[!0-9]*) cpu_cnt=2 ;; esac
+	if [ "$cpu_cnt" -le 2 ] && [ "$uarf_queues" -gt "$cpu_cnt" ]; then
+		uarf_queues="$cpu_cnt"
+	fi
 
 	# Stop standalone uarf init service to avoid table/queue collisions
 	/etc/init.d/uarf stop >/dev/null 2>&1 || true

@@ -50,7 +50,20 @@ if [ -f /etc/config/maofan ]; then
 	uci -q set maofan.main.auto_nat='0'
 	uci -q set maofan.main.wallpaper_mode='none'
 	uci -q set maofan.main.update_check='0'
+	cpu_cnt="\$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 2)"
+	case "\$cpu_cnt" in ''|*[!0-9]*) cpu_cnt=2 ;; esac
+	if [ "\$cpu_cnt" -le 2 ]; then
+		# Relax maofan conntrack polling from 3s -> 10s on dual-core routers (e.g. IPQ5018)
+		uci -q set maofan.main.interval='10'
+	fi
 	uci -q commit maofan
+fi
+# On dual-core routers, disable redundant nlbwmon when CampusQoS eBPF already tracks per-client stats
+cpu_cnt="\$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 2)"
+case "\$cpu_cnt" in ''|*[!0-9]*) cpu_cnt=2 ;; esac
+if [ "\$cpu_cnt" -le 2 ] && [ -x /etc/init.d/campusqos ] && [ -x /etc/init.d/nlbwmon ]; then
+	/etc/init.d/nlbwmon disable 2>/dev/null || true
+	/etc/init.d/nlbwmon stop 2>/dev/null || true
 fi
 exit 0
 EOF

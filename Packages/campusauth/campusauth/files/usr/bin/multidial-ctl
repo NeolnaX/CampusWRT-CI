@@ -12,6 +12,10 @@ const MODES = ['both', 'wired', 'wireless'];
 const MAX_SLOTS = 10;
 const MWAN_MARK_SHIFT = 26;
 
+function run_quiet(argv) {
+	return system(['/bin/sh', '-c', '"$@" >/dev/null 2>&1', '_', ...argv]);
+}
+
 function slot_fwmark_hex(slot) {
 	return sprintf('0x%08x', (slot + 1) << MWAN_MARK_SHIFT);
 }
@@ -225,11 +229,11 @@ function update_esurfing_json(enabled, lines) {
 		}
 	}
 
-	system(['mkdir', '-p', cfg_dir]);
+	run_quiet(['mkdir', '-p', cfg_dir]);
 	const tmp_path = `${json_path}.tmp`;
 	writefile(tmp_path, sprintf('%.2J\n', doc));
-	system(['chmod', '600', tmp_path]);
-	system(['mv', '-f', tmp_path, json_path]);
+	run_quiet(['chmod', '600', tmp_path]);
+	run_quiet(['mv', '-f', tmp_path, json_path]);
 }
 
 function sync_campusmwan(cfg, lines) {
@@ -248,7 +252,7 @@ function sync_campusmwan(cfg, lines) {
 		// Restore default single-WAN state and stop multidial balancing
 		u.set('campusmwan', 'main', 'enabled', '0');
 		u.commit('campusmwan');
-		system(['/etc/init.d/campusmwan', 'stop']);
+		run_quiet(['/etc/init.d/campusmwan', 'stop']);
 		return;
 	}
 
@@ -280,7 +284,7 @@ function sync_campusmwan(cfg, lines) {
 		u.set('campusmwan', l.iface, 'up_count', '2');
 	}
 	u.commit('campusmwan');
-	system(['/etc/init.d/campusmwan', 'restart']);
+	run_quiet(['/etc/init.d/campusmwan', 'restart']);
 }
 
 function apply_multidial() {
@@ -331,8 +335,8 @@ function apply_multidial() {
 	sync_firewall_wan_zone(active_ifaces);
 
 	// 3. Reload network & firewall so macvlan devices and DHCP clients come up
-	system(['ubus', 'call', 'network', 'reload']);
-	if (stat('/etc/init.d/firewall')) system(['/etc/init.d/firewall', 'reload']);
+	run_quiet(['ubus', 'call', 'network', 'reload']);
+	if (stat('/etc/init.d/firewall')) run_quiet(['/etc/init.d/firewall', 'reload']);
 
 	// 4. Sync CampusMWAN first (installs ip rule fwmark <mark>/0xfc000000 -> table 1000+slot)
 	sync_campusmwan(cfg, lines);
@@ -341,9 +345,9 @@ function apply_multidial() {
 	update_esurfing_json(cfg.enabled && length(lines) > 0, lines);
 	if (stat('/etc/init.d/esurfingclient')) {
 		if (cfg.enabled && length(lines) > 0) {
-			system(['/etc/init.d/esurfingclient', 'restart']);
+			run_quiet(['/etc/init.d/esurfingclient', 'restart']);
 		} else {
-			system(['/etc/init.d/esurfingclient', 'stop']);
+			run_quiet(['/etc/init.d/esurfingclient', 'stop']);
 		}
 	}
 

@@ -13,12 +13,20 @@ const VALID_STICKY = { flow: true, dst: true, src: true, none: true };
 function run_ctl_json(arg) {
 	const p = popen(`/usr/bin/multidial-ctl ${arg} 2>/dev/null`, 'r');
 	if (!p) return { ok: false, error: 'multidial-ctl exec failed' };
-	const out = p.read('all');
+	const out = trim(p.read('all') || '');
 	p.close();
 	if (!out) return { ok: false, error: 'empty output' };
 	try {
 		return json(out);
 	} catch (e) {
+		// Defense-in-depth: parse last JSON line if any child printed a stray message
+		const lines = split(out, '\n');
+		for (let i = length(lines) - 1; i >= 0; i--) {
+			const ln = trim(lines[i]);
+			if (substr(ln, 0, 1) == '{') {
+				try { return json(ln); } catch (e2) {}
+			}
+		}
 		return { ok: false, error: 'invalid json from multidial-ctl' };
 	}
 }

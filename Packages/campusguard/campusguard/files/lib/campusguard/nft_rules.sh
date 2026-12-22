@@ -145,6 +145,14 @@ cg_apply_nft_rules() {
 	if [ -x /etc/init.d/homeproxy ] && [ "$(uci -q get homeproxy.config.enabled 2>/dev/null || echo 0)" = "1" ]; then
 		homeproxy_en="1"
 	fi
+	local mwan_active="0"
+	if [ "$(uci -q get campusmwan.main.enabled 2>/dev/null || echo 0)" = "1" ]; then
+		mwan_active="1"
+	fi
+	local eff_dual="0"
+	if [ "$mode" = "dual_split" ] && [ "$mwan_active" != "1" ]; then
+		eff_dual="1"
+	fi
 
 	network_get_device wan_pc_dev "$wan_pc_iface"
 	[ -n "$wan_pc_dev" ] || wan_pc_dev="$(uci -q get "network.${wan_pc_iface}.device")"
@@ -418,7 +426,7 @@ cg_apply_nft_rules() {
 		echo "        iifname ${lan_in_expr} ip daddr != { ${lan_ip:-192.168.100.1}, 255.255.255.255 } ip saddr @banned_ips drop"
 		echo "        iifname ${lan_in_expr} meta iiftype ether ip daddr != { ${lan_ip:-192.168.100.1}, 255.255.255.255 } ether saddr @banned_macs drop"
 		echo "        iifname ${lan_in_expr} meta iiftype ether ip6 daddr != { fe80::/10, ff02::/16 } ether saddr @banned_macs drop"
-		if [ "$mode" = "dual_split" ]; then
+		if [ "$eff_dual" = "1" ]; then
 			echo "        iifname != ${lan_in_expr} return"
 			echo "        ip daddr { 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return"
 			[ -n "$lan_net" ] && echo "        ip daddr $lan_net return"
@@ -548,10 +556,10 @@ cg_apply_nft_rules() {
 			[ -n "$rate_limited_elems" ] && ft_rl="ip saddr != @rate_limited_ips ip daddr != @rate_limited_ips "
 			[ "$flow_offload_min_bytes" -gt 0 ] && ft_bytes="ct bytes > ${flow_offload_min_bytes} "
 			if [ "$uarf_active" = "1" ] && { [ "$ua_enabled" = "1" ] || [ "$desync_reorder" = "1" ] || [ "$desync_inject" = "1" ]; }; then
-				ft_tcp_cond="ct mark & 0x0fffffff == 43 "
+				ft_tcp_cond="ct mark & 0x03ffffff == 43 "
 			fi
 			local ft_base="iifname \"$lan_dev\" oifname != ${non_wan_out} ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 255.255.255.255 } ${ft_rl}ct state established"
-			if [ "$mode" = "dual_split" ] && [ "$ttl_enabled" = "1" ]; then
+			if [ "$eff_dual" = "1" ] && [ "$ttl_enabled" = "1" ]; then
 				# Dual-WAN: only offload flows whose native TTL matches their assigned WAN OS
 				if [ "$dpi_split" = "1" ]; then
 					echo "        ${ft_base} meta l4proto { tcp, udp } ip daddr @game_cdn_ips ct mark & 0xf0000000 == 0x10000000 ip ttl > ${pc_ttl_thresh} counter flow add @cg_ft"
@@ -616,9 +624,9 @@ cg_apply_nft_rules() {
 			echo "        meta mark & 0x000fffff == 0x200cf counter return comment \"cg_desync_bypass\""
 			# 0x200ce (desync_reorder real split TCP halves): skip NFQUEUE re-entry, clear 0x200ce, and continue to postrouting_mangle.
 			echo "        meta mark & 0x000fffff == 0x200ce meta mark set meta mark & 0xfff00000 counter return comment \"cg_desync_bypass\""
-			# Sync eBPF TC fast-path marks while preserving upper 12 bits (dual-WAN + QoS media)
-			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002c ct mark set ct mark & 0xf0000000 | 44 meta mark set meta mark & 0xfff00000 counter return comment \"cg_ebpf_ua\""
-			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002d ct mark set ct mark & 0xf0000000 | 44 meta mark set meta mark & 0xfff00000 counter return comment \"cg_ebpf_ua\""
+			# Sync eBPF TC fast-path marks while preserving upper 12 bits (24-WAN CampusMWAN 0xfc000000 + QoS media 0x01000000)
+			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002c ct mark set ct mark & 0xfc000000 | 44 meta mark set meta mark & 0xfff00000 counter return comment \"cg_ebpf_ua\""
+			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002d ct mark set ct mark & 0xfc000000 | 44 meta mark set meta mark & 0xfff00000 counter return comment \"cg_ebpf_ua\""
 			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002e meta mark set meta mark & 0xfff00000 counter return comment \"cg_ebpf_fast\""
 			if [ "$desync_inject" = "1" ]; then
 				echo "        ct direction reply iifname ${non_wan_out} return"
@@ -650,7 +658,7 @@ cg_apply_nft_rules() {
 				echo "        iifname \"$lan_dev\" meta l4proto tcp tcp dport { 443, 2099, 5222, 5223, 8393-8400 } tcp flags & (syn | ack) != syn counter return comment \"cg_enc_bypass\""
 			fi
 			# Skip confirmed non-HTTP flows (ct mark lower bits == 43) ONLY for $lan_dev where uarf-ebpf TCX handles per-packet IPID=0.
-			[ "$per_packet_l3" = "0" ] && echo "        iifname \"$lan_dev\" meta l4proto tcp ct direction original ct mark & 0x0fffffff == 43 counter return comment \"cg_non_http\""
+			[ "$per_packet_l3" = "0" ] && echo "        iifname \"$lan_dev\" meta l4proto tcp ct direction original ct mark & 0x03ffffff == 43 counter return comment \"cg_non_http\""
 			# PPPoE-Server (ppp0..ppp7) & HomeProxy DIRECT bypass br-lan TCX: force UDP through NFQUEUE for IPID=0 even when per_packet_l3=0.
 			if [ "$per_packet_l3" = "0" ] && [ "$pppoe_srv_en" = "1" ]; then
 				echo "        iifname { \"ppp0\", \"ppp1\", \"ppp2\", \"ppp3\", \"ppp4\", \"ppp5\", \"ppp6\", \"ppp7\" } meta l4proto udp ct direction original counter ${pc_q_expr} comment \"cg_nfq_pc\""

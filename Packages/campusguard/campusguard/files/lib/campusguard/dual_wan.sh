@@ -85,6 +85,10 @@ cg_apply_dual_sysctls() {
 	# Prevent ARP flux & strict reverse-path drops across wired + Wi-Fi / same-subnet dual WANs
 	sysctl -qw net.ipv4.conf.all.arp_ignore=1 2>/dev/null || true
 	sysctl -qw net.ipv4.conf.all.arp_announce=2 2>/dev/null || true
+	sysctl -qw net.ipv4.conf.all.arp_filter=1 2>/dev/null || true
+	sysctl -qw net.ipv4.conf.default.arp_ignore=1 2>/dev/null || true
+	sysctl -qw net.ipv4.conf.default.arp_announce=2 2>/dev/null || true
+	sysctl -qw net.ipv4.conf.default.arp_filter=1 2>/dev/null || true
 	sysctl -qw net.ipv4.conf.all.rp_filter=2 2>/dev/null || true
 	sysctl -qw net.ipv4.conf.default.rp_filter=2 2>/dev/null || true
 	[ -n "$pc_dev" ] && sysctl -qw "net.ipv4.conf.${pc_dev}.rp_filter=2" 2>/dev/null || true
@@ -243,14 +247,21 @@ cg_teardown_managed_dual_wan() {
 cg_clear_policy_routes() {
 	local pc_table="${1:-1000}"
 	local mb_table="${2:-1001}"
+	local had_cg_rules=0
+	local mwan_en="0"
+	[ "$(uci -q get campusmwan.main.enabled 2>/dev/null || echo 0)" = "1" ] && mwan_en="1"
 
 	lock "$CG_DUAL_LOCK"
-	while ip -4 rule del pref 100 2>/dev/null; do :; done
-	while ip -4 rule del pref 101 2>/dev/null; do :; done
-	while ip -4 rule del pref 110 2>/dev/null; do :; done
-	while ip -4 rule del pref 111 2>/dev/null; do :; done
-	ip -4 route flush table "$pc_table" 2>/dev/null || true
-	ip -4 route flush table "$mb_table" 2>/dev/null || true
+	while ip -4 rule del pref 100 2>/dev/null; do had_cg_rules=1; done
+	while ip -4 rule del pref 101 2>/dev/null; do had_cg_rules=1; done
+	while ip -4 rule del pref 110 2>/dev/null; do had_cg_rules=1; done
+	while ip -4 rule del pref 111 2>/dev/null; do had_cg_rules=1; done
+	# Never flush table 1000/1001 unless CampusGuard actually owned dual_split rules
+	# AND CampusMWAN is not actively managing per-WAN routing tables.
+	if [ "$had_cg_rules" -eq 1 ] && [ "$mwan_en" != "1" ]; then
+		ip -4 route flush table "$pc_table" 2>/dev/null || true
+		ip -4 route flush table "$mb_table" 2>/dev/null || true
+	fi
 	lock -u "$CG_DUAL_LOCK"
 }
 

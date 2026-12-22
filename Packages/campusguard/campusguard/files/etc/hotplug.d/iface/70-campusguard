@@ -16,7 +16,7 @@ if [ "$INTERFACE" = "$wan_pc" ] || [ "$INTERFACE" = "$wan_mb" ]; then
 	lock /tmp/campusguard-hotplug.lock
 	trap 'lock -u /tmp/campusguard-hotplug.lock 2>/dev/null || true' EXIT
 
-	if [ "$mode" = "dual_split" ]; then
+	if [ "$mode" = "dual_split" ] && [ "$(uci -q get campusmwan.main.enabled 2>/dev/null || echo 0)" != "1" ]; then
 		. /lib/campusguard/dual_wan.sh
 		pc_table="$(uci -q get campusguard.dual.pc_table || echo 1000)"
 		mb_table="$(uci -q get campusguard.dual.mb_table || echo 1001)"

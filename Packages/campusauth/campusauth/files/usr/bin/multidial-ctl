@@ -233,7 +233,7 @@ function build_active_lines(cfg) {
 				role_byte: 0x11,
 				username: '',
 				password: '',
-				metric: 10 + slot * 10,
+				metric: 100 + slot * 10,
 				table_id: 1000 + slot,
 				fwmark: slot_fwmark_hex(slot)
 			});
@@ -259,7 +259,7 @@ function build_active_lines(cfg) {
 				role_byte: 0x11,
 				username: r.username,
 				password: r.password,
-				metric: 10 + slot * 10,
+				metric: 100 + slot * 10,
 				table_id: 1000 + slot,
 				fwmark: slot_fwmark_hex(slot)
 			});
@@ -279,7 +279,7 @@ function build_active_lines(cfg) {
 				role_byte: 0x33,
 				username: r.username,
 				password: r.password,
-				metric: 10 + slot * 10,
+				metric: 100 + slot * 10,
 				table_id: 1000 + slot,
 				fwmark: slot_fwmark_hex(slot)
 			});
@@ -414,12 +414,58 @@ function sync_campusmwan(cfg, lines) {
 	run_quiet(['/etc/init.d/campusmwan', 'restart']);
 }
 
+function apply_multiwan_arp_sysctls() {
+	for (let scope in ['all', 'default']) {
+		writefile(`/proc/sys/net/ipv4/conf/${scope}/arp_ignore`, '1\n');
+		writefile(`/proc/sys/net/ipv4/conf/${scope}/arp_announce`, '2\n');
+		writefile(`/proc/sys/net/ipv4/conf/${scope}/arp_filter`, '1\n');
+	}
+}
+
+function ensure_campusguard_compatible() {
+	if (!stat('/etc/config/campusguard')) return false;
+	const u_cg = cursor();
+	u_cg.load('campusguard');
+	if (u_cg.get('campusguard', 'main', 'mode') != 'dual_split') return false;
+	// CampusGuard dual_split overwrites skb->mark high bits and installs pref 100/101
+	// locking routing to 2 WANs; switch to single_pc so CampusMWAN owns N-WAN routing.
+	u_cg.set('campusguard', 'main', 'mode', 'single_pc');
+	u_cg.commit('campusguard');
+	if (stat('/etc/init.d/campusguard')) {
+		run_quiet(['/etc/init.d/campusguard', 'reload']);
+	}
+	return true;
+}
+
+function wait_for_ifaces_ipv4(ifaces, max_secs) {
+	if (length(ifaces) == 0) return 0;
+	let ready = 0;
+	for (let step = 0; step < max_secs; step++) {
+		const dump = read_netifd_dump();
+		ready = 0;
+		for (let name in ifaces) {
+			if ((dump[name]?.['ipv4-address']?.[0]?.address || '') != '') ready++;
+		}
+		if (ready >= length(ifaces)) break;
+		run_quiet(['sleep', '1']);
+	}
+	return ready;
+}
+
 function apply_multidial() {
 	const cfg = load_multidial_config();
 	const lines = cfg.enabled ? build_active_lines(cfg) : [];
 	const u_net = cursor();
 	u_net.load('network');
 	const parent_dev = resolve_parent_dev(u_net, cfg.parent_iface);
+	const active_run = cfg.enabled && length(lines) > 0;
+	let cg_mode_switched = false;
+
+	if (active_run) {
+		// Prevent same-subnet macvlan ARP flux before interfaces even request DHCP
+		apply_multiwan_arp_sysctls();
+		cg_mode_switched = ensure_campusguard_compatible();
+	}
 
 	// 1. Clean old md_* network interfaces and dev_md_* macvlan devices
 	const stale_if = [];
@@ -434,7 +480,7 @@ function apply_multidial() {
 	for (let sid in stale_dev) u_net.delete('network', sid);
 
 	const active_ifaces = [];
-	if (cfg.enabled && length(lines) > 0) {
+	if (active_run) {
 		for (let l in lines) {
 			const dev_sid = `dev_${l.iface}`;
 			const mac = derive_mac(parent_dev, l.role, l.role_byte, l.row_idx, cfg.mac_oui_mode);
@@ -461,15 +507,18 @@ function apply_multidial() {
 	// 2. Sync firewall wan zone
 	sync_firewall_wan_zone(active_ifaces);
 
-	// 3. Reload network & firewall so macvlan devices and DHCP clients come up
+	// 3. Reload network, wait briefly for DHCP leases, then reload firewall so fw4
+	//    masquerade immediately binds every md_* l3_device (not just the first 1-2 lines).
 	run_quiet(['ubus', 'call', 'network', 'reload']);
+	if (active_run) {
+		wait_for_ifaces_ipv4(active_ifaces, 4);
+	}
 	if (stat('/etc/init.d/firewall')) run_quiet(['/etc/init.d/firewall', 'reload']);
 
 	// 4. Sync CampusMWAN first (installs ip rule fwmark <mark>/0xfc000000 -> table 1000+slot)
 	sync_campusmwan(cfg, lines);
 
 	// 5. Orchestrate selected authentication protocol
-	const active_run = cfg.enabled && length(lines) > 0;
 	if (active_run && cfg.auth_proto == 'esurfing') {
 		stop_weblogin_workers();
 		update_esurfing_json(true, lines);
@@ -494,6 +543,7 @@ function apply_multidial() {
 		mode: cfg.mode,
 		mac_oui_mode: cfg.mac_oui_mode,
 		parent_dev,
+		cg_mode_switched,
 		line_count: length(lines)
 	};
 }

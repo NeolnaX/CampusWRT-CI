@@ -45,12 +45,6 @@ cg_apply_sysctls() {
 	if [ "$flow_offload_mode" = "selective_hw" ] || [ "$flow_offload_mode" = "selective_sw" ]; then
 		sysctl -qw net.netfilter.nf_conntrack_acct=1 2>/dev/null || true
 	fi
-
-	# General TCP/IP, BBR & Tier 4 dual-core IRQ/RFS/XPS tuning lives in standalone /etc/init.d/campus-tune
-	# so routers with CampusGuard disabled still keep full dataplane optimization.
-	if [ -x /etc/init.d/campus-tune ]; then
-		/etc/init.d/campus-tune start >/dev/null 2>&1 || true
-	fi
 }
 
 cg_spawn_uarf_instance() {
@@ -180,15 +174,20 @@ start_service() {
 	config_get mb_dhcp dual mb_dhcp_profile "android"
 	config_get_bool dhcp_classify dual dhcp_classify 1
 
-	case "$uarf_queues" in ''|*[!0-9]*) uarf_queues=4 ;; esac
-	[ "$uarf_queues" -lt 1 ] && uarf_queues=1
-	[ "$uarf_queues" -gt 16 ] && uarf_queues=16
-	# Auto-cap NFQUEUE worker threads on dual-core routers (e.g. IPQ5018 AX3000T)
-	# so uarf-core never oversubscribes 2 cores with 4 threads.
 	local cpu_cnt
 	cpu_cnt="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 2)"
 	case "$cpu_cnt" in ''|*[!0-9]*) cpu_cnt=2 ;; esac
-	if [ "$cpu_cnt" -le 2 ] && [ "$uarf_queues" -gt "$cpu_cnt" ]; then
+	[ "$cpu_cnt" -lt 1 ] && cpu_cnt=1
+	# Adapt NFQUEUE worker concurrency to actual CPU core count (auto/0 scales up to 8; never oversubscribe cores)
+	case "$uarf_queues" in
+		auto|0|''|*[!0-9]*)
+			uarf_queues="$cpu_cnt"
+			[ "$uarf_queues" -gt 8 ] && uarf_queues=8
+			;;
+	esac
+	[ "$uarf_queues" -lt 1 ] && uarf_queues=1
+	[ "$uarf_queues" -gt 16 ] && uarf_queues=16
+	if [ "$uarf_queues" -gt "$cpu_cnt" ]; then
 		uarf_queues="$cpu_cnt"
 	fi
 

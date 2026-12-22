@@ -39,7 +39,6 @@ define Package/campusguard/install
 
 	$(INSTALL_CONF) ./files/etc/config/campusguard $(1)/etc/config/campusguard
 	$(INSTALL_BIN) ./files/etc/init.d/campusguard $(1)/etc/init.d/campusguard
-	$(INSTALL_BIN) ./files/etc/init.d/campus-tune $(1)/etc/init.d/campus-tune
 	$(INSTALL_BIN) ./files/etc/hotplug.d/iface/70-campusguard $(1)/etc/hotplug.d/iface/70-campusguard
 	$(INSTALL_BIN) ./files/etc/hotplug.d/dhcp/50-campusguard-classify $(1)/etc/hotplug.d/dhcp/50-campusguard-classify
 	$(INSTALL_BIN) ./files/etc/uci-defaults/99-campusguard $(1)/etc/uci-defaults/99-campusguard

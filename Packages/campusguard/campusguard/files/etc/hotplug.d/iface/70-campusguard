@@ -75,12 +75,18 @@ if [ "$INTERFACE" = "$wan_pc" ] || [ "$INTERFACE" = "$wan_mb" ]; then
 	config_get mb_q_start dual mb_queue_start 10020
 	config_get_bool dhcp_classify dual dhcp_classify 1
 
-	case "$uarf_queues" in ''|*[!0-9]*) uarf_queues=4 ;; esac
-	[ "$uarf_queues" -lt 1 ] && uarf_queues=1
-	[ "$uarf_queues" -gt 16 ] && uarf_queues=16
 	cpu_cnt="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 2)"
 	case "$cpu_cnt" in ''|*[!0-9]*) cpu_cnt=2 ;; esac
-	if [ "$cpu_cnt" -le 2 ] && [ "$uarf_queues" -gt "$cpu_cnt" ]; then
+	[ "$cpu_cnt" -lt 1 ] && cpu_cnt=1
+	case "$uarf_queues" in
+		auto|0|''|*[!0-9]*)
+			uarf_queues="$cpu_cnt"
+			[ "$uarf_queues" -gt 8 ] && uarf_queues=8
+			;;
+	esac
+	[ "$uarf_queues" -lt 1 ] && uarf_queues=1
+	[ "$uarf_queues" -gt 16 ] && uarf_queues=16
+	if [ "$uarf_queues" -gt "$cpu_cnt" ]; then
 		uarf_queues="$cpu_cnt"
 	fi
 	uarf_active=0

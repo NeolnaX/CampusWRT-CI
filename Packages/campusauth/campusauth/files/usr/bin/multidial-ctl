@@ -14,6 +14,7 @@ const MODES = ['both', 'wired', 'wireless'];
 const AUTH_PROTOS = ['esurfing', 'weblogin', 'dhcp_only'];
 const OUI_MODES = ['vendor', 'local'];
 const MAX_SLOTS = 10;
+const MAX_ACTIVE_LINES = 24;
 const MWAN_MARK_SHIFT = 26;
 const MD_WL_DIR = '/tmp/campusauth/md_wl';
 
@@ -202,7 +203,11 @@ function load_multidial_config() {
 			const sid = `${m}_${i}`;
 			const usr = trim(u.get('multidial', sid, 'username') || '');
 			const pwd = u.get('multidial', sid, 'password') || '';
-			push(tabs[m], { idx: i, username: usr, password: pwd });
+			const en_raw = u.get('multidial', sid, 'enabled');
+			// Backward-compatible default: rows saved before per-row toggle existed default to enabled
+			const row_en = (en_raw == null || en_raw == '') ? true : (en_raw != '0');
+			const remark = trim(u.get('multidial', sid, 'remark') || '');
+			push(tabs[m], { idx: i, enabled: row_en, username: usr, password: pwd, remark });
 		}
 	}
 
@@ -219,20 +224,24 @@ function build_active_lines(cfg) {
 	let slot = 0;
 
 	if (cfg.auth_proto == 'dhcp_only') {
-		for (let i = 1; i <= cfg.dhcp_count; i++) {
+		for (let i = 1; i <= cfg.dhcp_count && slot < MAX_ACTIVE_LINES; i++) {
+			const line_no = slot + 1;
 			push(lines, {
 				slot,
-				account_idx: slot + 1,
+				line_no,
+				account_idx: line_no,
+				tab: 'dhcp',
 				row_idx: i,
 				role: 'wired',
 				role_label: `线路${i}`,
 				channel: 1,
 				vendorid: 'MSFT 5.0',
-				iface: `md_w${i}`,
-				dev: `mdw${i}`,
+				iface: `md_w${line_no}`,
+				dev: `mdw${line_no}`,
 				role_byte: 0x11,
 				username: '',
 				password: '',
+				remark: '',
 				metric: 100 + slot * 10,
 				table_id: 1000 + slot,
 				fwmark: slot_fwmark_hex(slot)
@@ -242,48 +251,63 @@ function build_active_lines(cfg) {
 		return lines;
 	}
 
-	const rows = cfg.tabs[cfg.mode] ?? [];
-	for (let r in rows) {
-		if (!r.username || !r.password) continue;
-		if (cfg.mode == 'both' || cfg.mode == 'wired') {
-			push(lines, {
-				slot,
-				account_idx: slot + 1,
-				row_idx: r.idx,
-				role: 'wired',
-				role_label: '有线',
-				channel: 1,
-				vendorid: 'MSFT 5.0',
-				iface: `md_w${r.idx}`,
-				dev: `mdw${r.idx}`,
-				role_byte: 0x11,
-				username: r.username,
-				password: r.password,
-				metric: 100 + slot * 10,
-				table_id: 1000 + slot,
-				fwmark: slot_fwmark_hex(slot)
-			});
-			slot++;
-		}
-		if (cfg.mode == 'both' || cfg.mode == 'wireless') {
-			push(lines, {
-				slot,
-				account_idx: slot + 1,
-				row_idx: r.idx,
-				role: 'wireless',
-				role_label: '无线',
-				channel: 3,
-				vendorid: 'android-dhcp-15',
-				iface: `md_m${r.idx}`,
-				dev: `mdm${r.idx}`,
-				role_byte: 0x33,
-				username: r.username,
-				password: r.password,
-				metric: 100 + slot * 10,
-				table_id: 1000 + slot,
-				fwmark: slot_fwmark_hex(slot)
-			});
-			slot++;
+	// Stack ALL enabled rows across all 3 tabs simultaneously:
+	// - both:     1 wired + 1 wireless (2 lines per account)
+	// - wired:    1 wired (1 line per account)
+	// - wireless: 1 wireless (1 line per account)
+	// Interface names use sequential line_no (md_w1, md_m2, md_m3...) so rows in different tabs never collide.
+	for (let m in MODES) {
+		const rows = cfg.tabs[m] ?? [];
+		for (let r in rows) {
+			if (!r.enabled || !r.username || !r.password) continue;
+			if ((m == 'both' || m == 'wired') && slot < MAX_ACTIVE_LINES) {
+				const line_no = slot + 1;
+				push(lines, {
+					slot,
+					line_no,
+					account_idx: line_no,
+					tab: m,
+					row_idx: r.idx,
+					role: 'wired',
+					role_label: '有线',
+					channel: 1,
+					vendorid: 'MSFT 5.0',
+					iface: `md_w${line_no}`,
+					dev: `mdw${line_no}`,
+					role_byte: 0x11,
+					username: r.username,
+					password: r.password,
+					remark: r.remark || '',
+					metric: 100 + slot * 10,
+					table_id: 1000 + slot,
+					fwmark: slot_fwmark_hex(slot)
+				});
+				slot++;
+			}
+			if ((m == 'both' || m == 'wireless') && slot < MAX_ACTIVE_LINES) {
+				const line_no = slot + 1;
+				push(lines, {
+					slot,
+					line_no,
+					account_idx: line_no,
+					tab: m,
+					row_idx: r.idx,
+					role: 'wireless',
+					role_label: '无线',
+					channel: 3,
+					vendorid: 'android-dhcp-15',
+					iface: `md_m${line_no}`,
+					dev: `mdm${line_no}`,
+					role_byte: 0x33,
+					username: r.username,
+					password: r.password,
+					remark: r.remark || '',
+					metric: 100 + slot * 10,
+					table_id: 1000 + slot,
+					fwmark: slot_fwmark_hex(slot)
+				});
+				slot++;
+			}
 		}
 	}
 	return lines;
@@ -483,7 +507,7 @@ function apply_multidial() {
 	if (active_run) {
 		for (let l in lines) {
 			const dev_sid = `dev_${l.iface}`;
-			const mac = derive_mac(parent_dev, l.role, l.role_byte, l.row_idx, cfg.mac_oui_mode);
+			const mac = derive_mac(parent_dev, l.role, l.role_byte, l.line_no, cfg.mac_oui_mode);
 
 			u_net.set('network', dev_sid, 'device');
 			u_net.set('network', dev_sid, 'type', 'macvlan');
@@ -560,7 +584,7 @@ function get_status() {
 	const es_procs = (cfg.auth_proto == 'esurfing') ? read_esurfing_running_accounts() : {};
 	const wl_procs = (cfg.auth_proto == 'weblogin') ? read_weblogin_running_ifaces() : {};
 
-	const by_row = {};
+	const by_tab_row = { both: {}, wired: {}, wireless: {} };
 	const dhcp_lines_out = [];
 	let ip_ready = 0;
 	let auth_running = 0;
@@ -600,9 +624,9 @@ function get_status() {
 		};
 		if (cfg.auth_proto == 'dhcp_only') {
 			push(dhcp_lines_out, item);
-		} else {
-			if (!by_row[l.row_idx]) by_row[l.row_idx] = [];
-			push(by_row[l.row_idx], item);
+		} else if (by_tab_row[l.tab]) {
+			if (!by_tab_row[l.tab][l.row_idx]) by_tab_row[l.tab][l.row_idx] = [];
+			push(by_tab_row[l.tab][l.row_idx], item);
 		}
 	}
 
@@ -612,9 +636,11 @@ function get_status() {
 		for (let r in cfg.tabs[m]) {
 			push(rows_out[m], {
 				idx: r.idx,
+				enabled: r.enabled,
 				username: r.username,
 				password: r.password,
-				lines: (cfg.auth_proto != 'dhcp_only' && m == cfg.mode) ? (by_row[r.idx] ?? []) : []
+				remark: r.remark,
+				lines: (cfg.auth_proto != 'dhcp_only') ? (by_tab_row[m][r.idx] ?? []) : []
 			});
 		}
 	}

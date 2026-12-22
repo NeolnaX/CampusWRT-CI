@@ -108,13 +108,17 @@ const methods = {
 					const sid = `${m}_${i}`;
 					const usr = trim('' + (row.username ?? ''));
 					const pwd = '' + (row.password ?? '');
+					const row_en = (row.enabled === false || row.enabled === 0 || row.enabled === '0') ? '0' : '1';
+					const remark = substr(trim('' + (row.remark ?? '')), 0, 64);
 					if (length(usr) > 64 || length(pwd) > 128) continue;
 					if (usr != '') {
 						u.set('multidial', sid, 'account');
 						u.set('multidial', sid, 'mode', m);
 						u.set('multidial', sid, 'idx', `${i}`);
+						u.set('multidial', sid, 'enabled', row_en);
 						u.set('multidial', sid, 'username', usr);
 						u.set('multidial', sid, 'password', pwd);
+						u.set('multidial', sid, 'remark', remark);
 					} else {
 						u.delete('multidial', sid);
 					}

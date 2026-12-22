@@ -98,7 +98,10 @@ if [ -f /etc/config/maofan ]; then
 	uci -q commit maofan || true
 fi
 
-# 9. Enable CampusGuard service on boot
+# 9. Enable standalone network/dual-core tuning and CampusGuard service on boot
+if [ -x /etc/init.d/campus-tune ]; then
+	/etc/init.d/campus-tune enable 2>/dev/null || true
+fi
 if [ -x /etc/init.d/campusguard ]; then
 	/etc/init.d/campusguard enable 2>/dev/null || true
 fi

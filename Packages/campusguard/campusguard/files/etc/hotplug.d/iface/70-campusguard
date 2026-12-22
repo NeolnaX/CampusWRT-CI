@@ -78,6 +78,11 @@ if [ "$INTERFACE" = "$wan_pc" ] || [ "$INTERFACE" = "$wan_mb" ]; then
 	case "$uarf_queues" in ''|*[!0-9]*) uarf_queues=4 ;; esac
 	[ "$uarf_queues" -lt 1 ] && uarf_queues=1
 	[ "$uarf_queues" -gt 16 ] && uarf_queues=16
+	cpu_cnt="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 2)"
+	case "$cpu_cnt" in ''|*[!0-9]*) cpu_cnt=2 ;; esac
+	if [ "$cpu_cnt" -le 2 ] && [ "$uarf_queues" -gt "$cpu_cnt" ]; then
+		uarf_queues="$cpu_cnt"
+	fi
 	uarf_active=0
 	if [ -x /usr/bin/uarf-core ] && { [ "$ua_enabled" = "1" ] || [ "$ipid_enabled" = "1" ] || [ "$tcpts_strip" = "1" ] || [ "$tcpwin_norm" = "1" ] || [ "$desync_reorder" = "1" ] || [ "$desync_inject" = "1" ]; }; then
 		uarf_active=1

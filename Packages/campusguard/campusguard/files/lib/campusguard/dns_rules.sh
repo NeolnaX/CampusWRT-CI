@@ -6,6 +6,7 @@
 . /lib/functions/network.sh
 
 CG_DNS_CONF="/tmp/dnsmasq.d/campusguard.conf"
+CG_DNS_MANAGED="/etc/campusguard/dns_managed"
 CG_CUSTOM_GAME_DOMAINS="/etc/campusguard/custom_game_domains.list"
 
 cg_apply_dns_rules() {
@@ -435,6 +436,8 @@ EOF
 		uci commit dhcp
 		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 	fi
+	mkdir -p /etc/campusguard 2>/dev/null || true
+	printf '%s\n' "$dns_upstream_mode" > "$CG_DNS_MANAGED" 2>/dev/null || true
 
 	# Enable local NTP server and strip default *.openwrt.pool.ntp.org fingerprint
 	if [ "$ntp_hijack" = "1" ]; then
@@ -461,8 +464,53 @@ EOF
 }
 
 cg_clear_dns_rules() {
+	local changed_dhcp=0
+	local removed_doh=0
+	local was_managed=0
+
+	[ -f "$CG_DNS_MANAGED" ] && was_managed=1
+
 	if [ -f "$CG_DNS_CONF" ]; then
 		rm -f "$CG_DNS_CONF"
+		changed_dhcp=1
+	fi
+
+	# Restore dnsmasq upstream & AAAA resolution only if CampusGuard managed them
+	# (or legacy 127.0.0.1#5053/5054 DoH entries are still present in UCI).
+	local cur_servers srv
+	cur_servers="$(uci -q get dhcp.@dnsmasq[0].server || true)"
+	for srv in 127.0.0.1#5053 127.0.0.1#5054; do
+		if printf '%s\n' "$cur_servers" | grep -qw "$srv"; then
+			uci -q del_list "dhcp.@dnsmasq[0].server=${srv}" || true
+			removed_doh=1
+			changed_dhcp=1
+		fi
+	done
+
+	local managed_mode=""
+	[ -f "$CG_DNS_MANAGED" ] && managed_mode="$(cat "$CG_DNS_MANAGED" 2>/dev/null || true)"
+
+	if [ "$removed_doh" -eq 1 ] || [ "$was_managed" -eq 1 ]; then
+		if [ "$removed_doh" -eq 1 ] || [ "$managed_mode" = "doh" ]; then
+			if [ -x /etc/init.d/https-dns-proxy ]; then
+				/etc/init.d/https-dns-proxy stop >/dev/null 2>&1 || true
+				/etc/init.d/https-dns-proxy disable >/dev/null 2>&1 || true
+			fi
+			if [ "$(uci -q get dhcp.@dnsmasq[0].noresolv || echo 0)" = "1" ]; then
+				uci set dhcp.@dnsmasq[0].noresolv='0'
+				changed_dhcp=1
+			fi
+		fi
+		if [ "$(uci -q get dhcp.@dnsmasq[0].filter_aaaa || echo 0)" = "1" ]; then
+			uci set dhcp.@dnsmasq[0].filter_aaaa='0'
+			changed_dhcp=1
+		fi
+	fi
+
+	rm -f "$CG_DNS_MANAGED" 2>/dev/null || true
+
+	if [ "$changed_dhcp" -eq 1 ]; then
+		uci commit dhcp
 		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 	fi
 }

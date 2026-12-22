@@ -9,18 +9,42 @@
 . /lib/functions.sh
 . /lib/functions/network.sh
 
-CG_IPV6_BACKUP="/tmp/campusguard/ipv6_orig.env"
+CG_IPV6_BACKUP="/etc/campusguard/ipv6_orig.env"
+CG_IPV6_BACKUP_LEGACY="/tmp/campusguard/ipv6_orig.env"
 
 _cg_save_orig_ipv6() {
 	[ -f "$CG_IPV6_BACKUP" ] && return 0
-	mkdir -p /tmp/campusguard
+	mkdir -p /etc/campusguard 2>/dev/null || true
+	local cur_ra cur_d6 cur_ndp cur_radef cur_ip6cls
+	cur_ra="$(uci -q get dhcp.lan.ra || echo server)"
+	cur_d6="$(uci -q get dhcp.lan.dhcpv6 || echo server)"
+	cur_ndp="$(uci -q get dhcp.lan.ndp || true)"
+	cur_radef="$(uci -q get dhcp.lan.ra_default || true)"
+	cur_ip6cls="$(uci -q get network.lan.ip6class || true)"
+	# Upgrade safety: older versions stored ipv6_orig.env in /tmp (wiped on reboot),
+	# leaving dhcp.lan.ra='disabled' & dhcpv6='disabled' persisted. Avoid poisoning
+	# the new persistent backup with CampusGuard's own disabled state.
+	if [ "$cur_ra" = "disabled" ] && [ "$cur_d6" = "disabled" ]; then
+		cur_ra="server"
+		cur_d6="server"
+	fi
 	{
-		printf 'ORIG_RA=%s\n' "'$(uci -q get dhcp.lan.ra || echo server)'"
-		printf 'ORIG_DHCPV6=%s\n' "'$(uci -q get dhcp.lan.dhcpv6 || echo server)'"
-		printf 'ORIG_NDP=%s\n' "'$(uci -q get dhcp.lan.ndp || true)'"
-		printf 'ORIG_RA_DEF=%s\n' "'$(uci -q get dhcp.lan.ra_default || true)'"
-		printf 'ORIG_IP6CLASS=%s\n' "'$(uci -q get network.lan.ip6class || true)'"
-	} > "$CG_IPV6_BACKUP"
+		printf 'ORIG_RA=%s\n' "'${cur_ra}'"
+		printf 'ORIG_DHCPV6=%s\n' "'${cur_d6}'"
+		printf 'ORIG_NDP=%s\n' "'${cur_ndp}'"
+		printf 'ORIG_RA_DEF=%s\n' "'${cur_radef}'"
+		printf 'ORIG_IP6CLASS=%s\n' "'${cur_ip6cls}'"
+	} > "$CG_IPV6_BACKUP" 2>/dev/null || {
+		mkdir -p /tmp/campusguard
+		{
+			printf 'ORIG_RA=%s\n' "'${cur_ra}'"
+			printf 'ORIG_DHCPV6=%s\n' "'${cur_d6}'"
+			printf 'ORIG_NDP=%s\n' "'${cur_ndp}'"
+			printf 'ORIG_RA_DEF=%s\n' "'${cur_radef}'"
+			printf 'ORIG_IP6CLASS=%s\n' "'${cur_ip6cls}'"
+		} > "$CG_IPV6_BACKUP_LEGACY"
+	}
+	rm -f "$CG_IPV6_BACKUP_LEGACY" 2>/dev/null || true
 }
 
 cg_apply_ipv6_policy() {
@@ -103,10 +127,22 @@ cg_apply_ipv6_policy() {
 }
 
 cg_restore_ipv6_policy() {
-	[ -f "$CG_IPV6_BACKUP" ] || return 0
+	local backup_file=""
+	if [ -f "$CG_IPV6_BACKUP" ]; then
+		backup_file="$CG_IPV6_BACKUP"
+	elif [ -f "$CG_IPV6_BACKUP_LEGACY" ]; then
+		backup_file="$CG_IPV6_BACKUP_LEGACY"
+	else
+		return 0
+	fi
 	local ORIG_RA="server" ORIG_DHCPV6="server" ORIG_NDP="" ORIG_RA_DEF="" ORIG_IP6CLASS=""
 	# shellcheck source=/dev/null
-	. "$CG_IPV6_BACKUP"
+	. "$backup_file"
+	# Guard against poisoned legacy /tmp backup saved after an earlier reboot
+	if [ "$ORIG_RA" = "disabled" ] && [ "$ORIG_DHCPV6" = "disabled" ]; then
+		ORIG_RA="server"
+		ORIG_DHCPV6="server"
+	fi
 
 	local dhcp_changed=0 net_changed=0
 	if [ "$(uci -q get dhcp.lan.ra || true)" != "$ORIG_RA" ]; then
@@ -130,6 +166,8 @@ cg_restore_ipv6_policy() {
 		[ -n "$ORIG_IP6CLASS" ] && uci -q add_list "network.lan.ip6class=${ORIG_IP6CLASS}"
 		net_changed=1
 	fi
+
+	rm -f "$CG_IPV6_BACKUP" "$CG_IPV6_BACKUP_LEGACY" 2>/dev/null || true
 
 	if [ "$net_changed" -eq 1 ]; then
 		uci commit network

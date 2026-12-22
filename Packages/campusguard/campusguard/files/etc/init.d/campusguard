@@ -42,55 +42,14 @@ cg_apply_sysctls() {
 			;;
 	esac
 
-	sysctl -qw net.ipv4.tcp_wmem="4096 16384 4194304" 2>/dev/null || true
-	sysctl -qw net.ipv4.tcp_orphan_retries=5 2>/dev/null || true
-	sysctl -qw net.ipv4.tcp_tw_reuse=1 2>/dev/null || true
-	sysctl -qw net.core.netdev_max_backlog=4096 2>/dev/null || true
-	sysctl -qw net.core.somaxconn=2048 2>/dev/null || true
-	sysctl -qw net.core.default_qdisc=fq_codel 2>/dev/null || true
-	sysctl -qw net.netfilter.nf_conntrack_tcp_timeout_established=3600 2>/dev/null || true
-	sysctl -qw net.netfilter.nf_conntrack_udp_timeout=60 2>/dev/null || true
-	sysctl -qw net.netfilter.nf_conntrack_udp_timeout_stream=300 2>/dev/null || true
 	if [ "$flow_offload_mode" = "selective_hw" ] || [ "$flow_offload_mode" = "selective_sw" ]; then
 		sysctl -qw net.netfilter.nf_conntrack_acct=1 2>/dev/null || true
 	fi
 
-	# Enable BBR if available in kernel
-	if grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null; then
-		sysctl -qw net.ipv4.tcp_congestion_control=bbr 2>/dev/null || true
-	fi
-
-	# Tier 4: Dual-core hardware IRQ isolation + RFS/XPS + NAPI budget tuning (e.g. IPQ5018 AX3000T)
-	local cpu_cnt
-	cpu_cnt="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 2)"
-	case "$cpu_cnt" in ''|*[!0-9]*) cpu_cnt=2 ;; esac
-	if [ "$cpu_cnt" -le 2 ]; then
-		sysctl -qw net.core.netdev_budget=600 2>/dev/null || true
-		sysctl -qw net.core.netdev_budget_usecs=4000 2>/dev/null || true
-		sysctl -qw net.core.dev_weight=64 2>/dev/null || true
-		sysctl -qw net.core.rps_sock_flow_entries=4096 2>/dev/null || true
-		# Isolate Ethernet IRQs onto CPU0 (mask 1) and Wi-Fi IRQs onto CPU1 (mask 2)
-		# so wired & wireless softirqs never thrash each other's 32KB L1 cache.
-		if [ -r /proc/interrupts ]; then
-			local irq_num
-			for irq_num in $(awk '/edma|gmac|mtk_soc_eth|fe_tx|fe_rx|eth[0-9]/ {gsub(":", "", $1); if ($1 ~ /^[0-9]+$/) print $1}' /proc/interrupts 2>/dev/null); do
-				[ -w "/proc/irq/${irq_num}/smp_affinity" ] && echo 1 > "/proc/irq/${irq_num}/smp_affinity" 2>/dev/null || true
-			done
-			for irq_num in $(awk '/ath11k|ath10k|ath9k|mt79|mt76|wifi|wlan|pci.*qca/ {gsub(":", "", $1); if ($1 ~ /^[0-9]+$/) print $1}' /proc/interrupts 2>/dev/null); do
-				[ -w "/proc/irq/${irq_num}/smp_affinity" ] && echo 2 > "/proc/irq/${irq_num}/smp_affinity" 2>/dev/null || true
-			done
-		fi
-		# Configure RFS per-queue flow count & balanced RPS/XPS across both cores (mask 3)
-		local qf
-		for qf in /sys/class/net/*/queues/rx-*/rps_flow_cnt; do
-			[ -w "$qf" ] && echo 2048 > "$qf" 2>/dev/null || true
-		done
-		for qf in /sys/class/net/eth*/queues/rx-*/rps_cpus /sys/class/net/lan*/queues/rx-*/rps_cpus /sys/class/net/wan*/queues/rx-*/rps_cpus; do
-			[ -w "$qf" ] && echo 3 > "$qf" 2>/dev/null || true
-		done
-		for qf in /sys/class/net/eth*/queues/tx-*/xps_cpus /sys/class/net/lan*/queues/tx-*/xps_cpus /sys/class/net/wan*/queues/tx-*/xps_cpus; do
-			[ -w "$qf" ] && echo 3 > "$qf" 2>/dev/null || true
-		done
+	# General TCP/IP, BBR & Tier 4 dual-core IRQ/RFS/XPS tuning lives in standalone /etc/init.d/campus-tune
+	# so routers with CampusGuard disabled still keep full dataplane optimization.
+	if [ -x /etc/init.d/campus-tune ]; then
+		/etc/init.d/campus-tune start >/dev/null 2>&1 || true
 	fi
 }
 
@@ -461,9 +420,11 @@ start_service() {
 
 stop_service() {
 	config_load campusguard
-	local pc_table mb_table wan_mb_iface
+	local enabled pc_table mb_table wan_pc_iface wan_mb_iface
+	config_get_bool enabled main enabled 0
 	config_get pc_table dual pc_table 1000
 	config_get mb_table dual mb_table 1001
+	config_get wan_pc_iface dual wan_pc_iface "wan"
 	config_get wan_mb_iface dual wan_mb_iface "wan_mb"
 
 	cg_clear_nft_rules
@@ -471,6 +432,16 @@ stop_service() {
 	cg_teardown_managed_dual_wan "$wan_mb_iface"
 	cg_clear_dns_rules
 	cg_restore_ipv6_policy
+	# Only strip CampusGuard's WAN DHCP fingerprint & restore tcp_timestamps when
+	# CampusGuard is actually disabled (avoid bouncing WAN DHCP on a normal restart).
+	if [ "$enabled" != "1" ]; then
+		local cur_vid
+		cur_vid="$(uci -q get "network.${wan_pc_iface}.vendorid" || true)"
+		if [ "$cur_vid" = "MSFT 5.0" ] || [ "$cur_vid" = "android-dhcp-16" ]; then
+			cg_apply_dhcp_profile "$wan_pc_iface" "none"
+		fi
+		sysctl -qw net.ipv4.tcp_timestamps=1 2>/dev/null || true
+	fi
 	rm -f /tmp/campusguard/active_mode /tmp/campusguard/global.sig /tmp/campusguard/clients.sig
 }
 

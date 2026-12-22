@@ -59,6 +59,39 @@ cg_apply_sysctls() {
 	if grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null; then
 		sysctl -qw net.ipv4.tcp_congestion_control=bbr 2>/dev/null || true
 	fi
+
+	# Tier 4: Dual-core hardware IRQ isolation + RFS/XPS + NAPI budget tuning (e.g. IPQ5018 AX3000T)
+	local cpu_cnt
+	cpu_cnt="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 2)"
+	case "$cpu_cnt" in ''|*[!0-9]*) cpu_cnt=2 ;; esac
+	if [ "$cpu_cnt" -le 2 ]; then
+		sysctl -qw net.core.netdev_budget=600 2>/dev/null || true
+		sysctl -qw net.core.netdev_budget_usecs=4000 2>/dev/null || true
+		sysctl -qw net.core.dev_weight=64 2>/dev/null || true
+		sysctl -qw net.core.rps_sock_flow_entries=4096 2>/dev/null || true
+		# Isolate Ethernet IRQs onto CPU0 (mask 1) and Wi-Fi IRQs onto CPU1 (mask 2)
+		# so wired & wireless softirqs never thrash each other's 32KB L1 cache.
+		if [ -r /proc/interrupts ]; then
+			local irq_num
+			for irq_num in $(awk '/edma|gmac|mtk_soc_eth|fe_tx|fe_rx|eth[0-9]/ {gsub(":", "", $1); if ($1 ~ /^[0-9]+$/) print $1}' /proc/interrupts 2>/dev/null); do
+				[ -w "/proc/irq/${irq_num}/smp_affinity" ] && echo 1 > "/proc/irq/${irq_num}/smp_affinity" 2>/dev/null || true
+			done
+			for irq_num in $(awk '/ath11k|ath10k|ath9k|mt79|mt76|wifi|wlan|pci.*qca/ {gsub(":", "", $1); if ($1 ~ /^[0-9]+$/) print $1}' /proc/interrupts 2>/dev/null); do
+				[ -w "/proc/irq/${irq_num}/smp_affinity" ] && echo 2 > "/proc/irq/${irq_num}/smp_affinity" 2>/dev/null || true
+			done
+		fi
+		# Configure RFS per-queue flow count & balanced RPS/XPS across both cores (mask 3)
+		local qf
+		for qf in /sys/class/net/*/queues/rx-*/rps_flow_cnt; do
+			[ -w "$qf" ] && echo 2048 > "$qf" 2>/dev/null || true
+		done
+		for qf in /sys/class/net/eth*/queues/rx-*/rps_cpus /sys/class/net/lan*/queues/rx-*/rps_cpus /sys/class/net/wan*/queues/rx-*/rps_cpus; do
+			[ -w "$qf" ] && echo 3 > "$qf" 2>/dev/null || true
+		done
+		for qf in /sys/class/net/eth*/queues/tx-*/xps_cpus /sys/class/net/lan*/queues/tx-*/xps_cpus /sys/class/net/wan*/queues/tx-*/xps_cpus; do
+			[ -w "$qf" ] && echo 3 > "$qf" 2>/dev/null || true
+		done
+	fi
 }
 
 cg_spawn_uarf_instance() {

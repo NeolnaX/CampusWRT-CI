@@ -336,6 +336,33 @@ cg_apply_nft_rules() {
 		}
 		_cg_add_wan_ft_dev "$wan_pc_iface" "$wan_pc_dev"
 		[ "$mode" = "dual_split" ] && _cg_add_wan_ft_dev "$wan_mb_iface" "$wan_mb_dev"
+		# Include all active CampusMWAN WAN & Multi-Dial macvlan devices (and their lower physical device)
+		# so selective_sw / selective_hw flowtable seamlessly offloads multi-WAN established flows.
+		if [ "$mwan_active" = "1" ] && [ -f /etc/config/campusmwan ]; then
+			_cg_collect_mwan_ft() {
+				local sec="$1" w_en w_dev w_iface
+				config_get_bool w_en "$sec" enabled 1
+				[ "$w_en" = "1" ] || return 0
+				config_get w_dev "$sec" device ""
+				if [ -z "$w_dev" ]; then
+					config_get w_iface "$sec" interface "$sec"
+					network_get_device w_dev "$w_iface"
+					[ -n "$w_dev" ] || w_dev="$(uci -q get "network.${w_iface}.device")"
+				fi
+				[ -n "$w_dev" ] || return 0
+				_cg_add_ft_dev "$w_dev"
+				if [ -L "/sys/class/net/${w_dev}/lower_"* ] 2>/dev/null; then
+					local llink
+					for llink in "/sys/class/net/${w_dev}/lower_"*; do
+						[ -e "$llink" ] || continue
+						_cg_add_ft_dev "$(basename "$(readlink -f "$llink")")"
+					done
+				fi
+			}
+			config_load campusmwan
+			config_foreach _cg_collect_mwan_ft wan
+			config_load campusguard
+		fi
 		[ "$ft_count" -ge 2 ] && ft_active=1
 	fi
 
@@ -420,40 +447,40 @@ cg_apply_nft_rules() {
 		echo "    }"
 
 		# 1. Early PREROUTING ban + classification (BEFORE routing & dstnat)
-		echo "    chain prerouting_classify {"
-		echo "        type filter hook prerouting priority mangle - 10; policy accept;"
-		# Block banned LAN clients from WAN egress (IPv4 & IPv6; keeps router LAN & DHCP/NDP reachable)
-		echo "        iifname ${lan_in_expr} ip daddr != { ${lan_ip:-192.168.100.1}, 255.255.255.255 } ip saddr @banned_ips drop"
-		echo "        iifname ${lan_in_expr} meta iiftype ether ip daddr != { ${lan_ip:-192.168.100.1}, 255.255.255.255 } ether saddr @banned_macs drop"
-		echo "        iifname ${lan_in_expr} meta iiftype ether ip6 daddr != { fe80::/10, ff02::/16 } ether saddr @banned_macs drop"
-		if [ "$eff_dual" = "1" ]; then
-			echo "        iifname != ${lan_in_expr} return"
-			echo "        ip daddr { 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return"
-			[ -n "$lan_net" ] && echo "        ip daddr $lan_net return"
-			[ -n "$lan_ip" ] && echo "        ip daddr $lan_ip return"
-			# Priority 1: Manual per-client routing overrides
-			echo "        ct mark & 0xf0000000 == 0 ip saddr @manual_pc_ips ct mark set ct mark & 0x0fffffff | 0x10000000"
-			echo "        ct mark & 0xf0000000 == 0 ip saddr @manual_mb_ips ct mark set ct mark & 0x0fffffff | 0x20000000"
-			# Priority 2: Domain-based OS fingerprint pinning (prevents Windows/Mobile OS domains leaking onto the opposite WAN)
-			if [ "$dpi_split" = "1" ]; then
-				echo "        ct mark & 0xf0000000 == 0 ip daddr @pc_only_ips ct mark set ct mark & 0x0fffffff | 0x10000000"
-				echo "        ct mark & 0xf0000000 == 0 ip daddr @mobile_only_ips ct mark set ct mark & 0x0fffffff | 0x20000000"
+		# Prune empty ban rules on hot path; sets remain declared and reload populates rules when banned.
+		if [ -n "$banned_ip_elems" ] || [ -n "$banned_mac_elems" ] || [ "$eff_dual" = "1" ]; then
+			echo "    chain prerouting_classify {"
+			echo "        type filter hook prerouting priority mangle - 10; policy accept;"
+			[ -n "$banned_ip_elems" ] && echo "        iifname ${lan_in_expr} ip daddr != { ${lan_ip:-192.168.100.1}, 255.255.255.255 } ip saddr @banned_ips drop"
+			if [ -n "$banned_mac_elems" ]; then
+				echo "        iifname ${lan_in_expr} meta iiftype ether ip daddr != { ${lan_ip:-192.168.100.1}, 255.255.255.255 } ether saddr @banned_macs drop"
+				echo "        iifname ${lan_in_expr} meta iiftype ether ip6 daddr != { fe80::/10, ff02::/16 } ether saddr @banned_macs drop"
 			fi
-			# Priority 3: Dynamic DHCP Option 60 / Hostname fingerprints (handles macOS/Linux TTL=64 laptops)
-			if [ "$dhcp_classify" = "1" ]; then
-				echo "        ct mark & 0xf0000000 == 0 ip saddr @dhcp_pc_ips ct mark set ct mark & 0x0fffffff | 0x10000000"
-				echo "        ct mark & 0xf0000000 == 0 ip saddr @dhcp_mb_ips ct mark set ct mark & 0x0fffffff | 0x20000000"
+			if [ "$eff_dual" = "1" ]; then
+				echo "        iifname != ${lan_in_expr} return"
+				echo "        ip daddr { 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return"
+				[ -n "$lan_net" ] && echo "        ip daddr $lan_net return"
+				[ -n "$lan_ip" ] && echo "        ip daddr $lan_ip return"
+				[ -n "$manual_pc_elems" ] && echo "        ct mark & 0xf0000000 == 0 ip saddr @manual_pc_ips ct mark set ct mark & 0x0fffffff | 0x10000000"
+				[ -n "$manual_mb_elems" ] && echo "        ct mark & 0xf0000000 == 0 ip saddr @manual_mb_ips ct mark set ct mark & 0x0fffffff | 0x20000000"
+				if [ "$dpi_split" = "1" ]; then
+					echo "        ct mark & 0xf0000000 == 0 ip daddr @pc_only_ips ct mark set ct mark & 0x0fffffff | 0x10000000"
+					echo "        ct mark & 0xf0000000 == 0 ip daddr @mobile_only_ips ct mark set ct mark & 0x0fffffff | 0x20000000"
+				fi
+				if [ "$dhcp_classify" = "1" ]; then
+					echo "        ct mark & 0xf0000000 == 0 ip saddr @dhcp_pc_ips ct mark set ct mark & 0x0fffffff | 0x10000000"
+					echo "        ct mark & 0xf0000000 == 0 ip saddr @dhcp_mb_ips ct mark set ct mark & 0x0fffffff | 0x20000000"
+				fi
+				echo "        ct mark & 0xf0000000 == 0 ip ttl <= $pc_ttl_thresh ct mark set ct mark & 0x0fffffff | 0x20000000"
+				echo "        ct mark & 0xf0000000 == 0 ip ttl > $pc_ttl_thresh ct mark set ct mark & 0x0fffffff | 0x10000000"
+				if [ "$ipv6_guard" = "0" ]; then
+					echo "        ct mark & 0xf0000000 == 0 ip6 daddr != { ::1/128, fc00::/7, fe80::/10, ff00::/8 } ip6 hoplimit <= $pc_ttl_thresh ct mark set ct mark & 0x0fffffff | 0x20000000"
+					echo "        ct mark & 0xf0000000 == 0 ip6 daddr != { ::1/128, fc00::/7, fe80::/10, ff00::/8 } ip6 hoplimit > $pc_ttl_thresh ct mark set ct mark & 0x0fffffff | 0x10000000"
+				fi
+				echo "        meta mark set meta mark & 0x0fffffff | ct mark & 0xf0000000"
 			fi
-			# Priority 4: Fallback original-TTL / IPv6 Hop-Limit classification
-			echo "        ct mark & 0xf0000000 == 0 ip ttl <= $pc_ttl_thresh ct mark set ct mark & 0x0fffffff | 0x20000000"
-			echo "        ct mark & 0xf0000000 == 0 ip ttl > $pc_ttl_thresh ct mark set ct mark & 0x0fffffff | 0x10000000"
-			if [ "$ipv6_guard" = "0" ]; then
-				echo "        ct mark & 0xf0000000 == 0 ip6 daddr != { ::1/128, fc00::/7, fe80::/10, ff00::/8 } ip6 hoplimit <= $pc_ttl_thresh ct mark set ct mark & 0x0fffffff | 0x20000000"
-				echo "        ct mark & 0xf0000000 == 0 ip6 daddr != { ::1/128, fc00::/7, fe80::/10, ff00::/8 } ip6 hoplimit > $pc_ttl_thresh ct mark set ct mark & 0x0fffffff | 0x10000000"
-			fi
-			echo "        meta mark set meta mark & 0x0fffffff | ct mark & 0xf0000000"
+			echo "    }"
 		fi
-		echo "    }"
 
 		# 2. NAT PREROUTING: DNS & NTP hijack (no TCP proxy REDIRECT needed — UARF operates via NFQUEUE!)
 		echo "    chain prerouting_nat {"
@@ -486,17 +513,73 @@ cg_apply_nft_rules() {
 		fi
 		echo "    }"
 
-		# 4. FORWARD guard: Ban, per-IP rate limits, QUIC/STUN block, TCP/53 & DoT block, IPv6 leak guard, ICMP filter
+		# 4. FORWARD guard: Hot-path structured so 99% established packets short-circuit early
 		echo "    chain forward_guard {"
 		echo "        type filter hook forward priority filter - 5; policy accept;"
 		# Honor PortalRelay per-client bypass mark (set in campusauth_relay at filter - 10)
 		echo "        meta mark & 0x000fffff == 0x200cf return"
-		echo "        iifname ${lan_in_expr} ip saddr @banned_ips counter drop comment \"cg_ban\""
-		echo "        oifname ${lan_in_expr} ip daddr @banned_ips counter drop comment \"cg_ban\""
-		echo "        iifname ${lan_in_expr} meta iiftype ether ether saddr @banned_macs counter drop comment \"cg_ban\""
+		if [ -n "$banned_ip_elems" ]; then
+			echo "        iifname ${lan_in_expr} ip saddr @banned_ips counter drop comment \"cg_ban\""
+			echo "        oifname ${lan_in_expr} ip daddr @banned_ips counter drop comment \"cg_ban\""
+		fi
+		if [ -n "$banned_mac_elems" ]; then
+			echo "        iifname ${lan_in_expr} meta iiftype ether ether saddr @banned_macs counter drop comment \"cg_ban\""
+		fi
 		if [ -s "$rate_rules_file" ]; then
 			cat "$rate_rules_file"
 		fi
+		# Live-streaming CDN mark is only needed when CampusQoS global shaping is active
+		if [ "$dpi_split" = "1" ] && [ "$qos_global_active" = "1" ]; then
+			echo "        oifname ${lan_in_expr} ip saddr @live_cdn_ips counter meta mark set meta mark | 0x01000000 comment \"cg_live_cdn\""
+			echo "        iifname ${lan_in_expr} ip daddr @live_cdn_ips counter meta mark set meta mark | 0x01000000 comment \"cg_live_cdn\""
+		fi
+		# Selective Hardware/Software Flow Offload BEFORE established fast-return so verified elephant flows enter cg_ft
+		if [ "$use_ft" = "1" ] && [ "$qos_global_active" != "1" ]; then
+			local ft_rl="" ft_bytes="" ft_tcp_cond=""
+			[ -n "$rate_limited_elems" ] && ft_rl="ip saddr != @rate_limited_ips ip daddr != @rate_limited_ips "
+			[ "$flow_offload_min_bytes" -gt 0 ] && ft_bytes="ct bytes > ${flow_offload_min_bytes} "
+			if [ "$uarf_active" = "1" ] && { [ "$ua_enabled" = "1" ] || [ "$desync_reorder" = "1" ] || [ "$desync_inject" = "1" ]; }; then
+				ft_tcp_cond="ct mark & 0x03ffffff == 43 "
+			fi
+			local ft_base="iifname \"$lan_dev\" oifname != ${non_wan_out} ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 255.255.255.255 } ${ft_rl}ct state established"
+			if [ "$eff_dual" = "1" ] && [ "$ttl_enabled" = "1" ]; then
+				if [ "$dpi_split" = "1" ]; then
+					echo "        ${ft_base} meta l4proto { tcp, udp } ip daddr @game_cdn_ips ct mark & 0xf0000000 == 0x10000000 ip ttl > ${pc_ttl_thresh} counter flow add @cg_ft"
+					echo "        ${ft_base} meta l4proto { tcp, udp } ip daddr @game_cdn_ips ct mark & 0xf0000000 == 0x20000000 ip ttl <= ${pc_ttl_thresh} counter flow add @cg_ft"
+				fi
+				echo "        ${ft_base} meta l4proto tcp ${ft_tcp_cond}${ft_bytes}ct mark & 0xf0000000 == 0x10000000 ip ttl > ${pc_ttl_thresh} counter flow add @cg_ft"
+				echo "        ${ft_base} meta l4proto tcp ${ft_tcp_cond}${ft_bytes}ct mark & 0xf0000000 == 0x20000000 ip ttl <= ${pc_ttl_thresh} counter flow add @cg_ft"
+				if [ "$per_packet_l3" = "0" ] && [ "$desync_reorder" = "0" ]; then
+					echo "        ${ft_base} tcp dport 443 ${ft_bytes}ct mark & 0xf0000000 == 0x10000000 ip ttl > ${pc_ttl_thresh} counter flow add @cg_ft"
+					echo "        ${ft_base} tcp dport 443 ${ft_bytes}ct mark & 0xf0000000 == 0x20000000 ip ttl <= ${pc_ttl_thresh} counter flow add @cg_ft"
+				fi
+				if [ "$per_packet_l3" = "0" ]; then
+					echo "        ${ft_base} meta l4proto udp ${ft_bytes}ct mark & 0xf0000000 == 0x10000000 ip ttl > ${pc_ttl_thresh} counter flow add @cg_ft"
+					echo "        ${ft_base} meta l4proto udp ${ft_bytes}ct mark & 0xf0000000 == 0x20000000 ip ttl <= ${pc_ttl_thresh} counter flow add @cg_ft"
+				fi
+			else
+				local ft_ttl=""
+				if [ "$ttl_enabled" = "1" ]; then
+					if [ "$mode" = "single_mb" ]; then
+						ft_ttl="ip ttl <= ${pc_ttl_thresh} "
+					else
+						ft_ttl="ip ttl > ${pc_ttl_thresh} "
+					fi
+				fi
+				if [ "$dpi_split" = "1" ]; then
+					echo "        ${ft_base} meta l4proto { tcp, udp } ip daddr @game_cdn_ips ${ft_ttl}counter flow add @cg_ft"
+				fi
+				echo "        ${ft_base} meta l4proto tcp ${ft_tcp_cond}${ft_bytes}${ft_ttl}counter flow add @cg_ft"
+				if [ "$per_packet_l3" = "0" ] && [ "$desync_reorder" = "0" ]; then
+					echo "        ${ft_base} tcp dport 443 ${ft_bytes}${ft_ttl}counter flow add @cg_ft"
+				fi
+				if [ "$per_packet_l3" = "0" ]; then
+					echo "        ${ft_base} meta l4proto udp ${ft_bytes}${ft_ttl}counter flow add @cg_ft"
+				fi
+			fi
+		fi
+		# Hot-path short-circuit: 99%+ established TCP/UDP flows skip all new-connection guard rules below!
+		echo "        meta l4proto { tcp, udp } ct state established accept"
 		if [ "$block_quic" = "1" ]; then
 			echo "        iifname ${lan_in_expr} udp dport 443 counter reject comment \"cg_quic\""
 		fi
@@ -504,11 +587,7 @@ cg_apply_nft_rules() {
 			echo "        iifname ${lan_in_expr} udp dport { 3478, 3479, 5349, 19302 } counter reject comment \"cg_stun\""
 		fi
 		if [ "$dpi_split" = "1" ]; then
-			# Drop high-risk telemetry/PCDN UDP endpoints (mirrors dpimark.ko 0x200 -> DROP)
 			echo "        iifname ${lan_in_expr} meta l4proto udp ip daddr @dpi_drop_udp_ips counter drop comment \"cg_dpi_udp\""
-			# Mark live-streaming CDN flows with bit 24 (0x01000000) for CampusQoS P1-Media anti-stutter protection
-			echo "        oifname ${lan_in_expr} ip saddr @live_cdn_ips counter meta mark set meta mark | 0x01000000 comment \"cg_live_cdn\""
-			echo "        iifname ${lan_in_expr} ip daddr @live_cdn_ips counter meta mark set meta mark | 0x01000000 comment \"cg_live_cdn\""
 		fi
 		if [ "$dns_block_tcp53" = "1" ]; then
 			echo "        iifname ${lan_in_expr} tcp dport 53 counter reject with tcp reset comment \"cg_dns_tcp\""
@@ -547,55 +626,6 @@ cg_apply_nft_rules() {
 		if [ "$icmp_drop_low_ttl" = "1" ]; then
 			echo "        iifname ${lan_in_expr} icmp type echo-request ip ttl < 70 counter drop comment \"cg_icmp\""
 		fi
-		# Selective Hardware/Software Flow Offload (MTK PPE & Qualcomm qca_ppe compatible)
-		# Only offloads established, UARF-verified non-HTTP (ct mark == 43) or game CDN flows
-		# whose native TTL already matches the egress OS profile (cross-OS & HTTP stay in software).
-		# Skip flowtable offload whenever global CampusQoS shaping is active so br-lan TCX is never bypassed.
-		if [ "$use_ft" = "1" ] && [ "$qos_global_active" != "1" ]; then
-			local ft_rl="" ft_bytes="" ft_tcp_cond=""
-			[ -n "$rate_limited_elems" ] && ft_rl="ip saddr != @rate_limited_ips ip daddr != @rate_limited_ips "
-			[ "$flow_offload_min_bytes" -gt 0 ] && ft_bytes="ct bytes > ${flow_offload_min_bytes} "
-			if [ "$uarf_active" = "1" ] && { [ "$ua_enabled" = "1" ] || [ "$desync_reorder" = "1" ] || [ "$desync_inject" = "1" ]; }; then
-				ft_tcp_cond="ct mark & 0x03ffffff == 43 "
-			fi
-			local ft_base="iifname \"$lan_dev\" oifname != ${non_wan_out} ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 255.255.255.255 } ${ft_rl}ct state established"
-			if [ "$eff_dual" = "1" ] && [ "$ttl_enabled" = "1" ]; then
-				# Dual-WAN: only offload flows whose native TTL matches their assigned WAN OS
-				if [ "$dpi_split" = "1" ]; then
-					echo "        ${ft_base} meta l4proto { tcp, udp } ip daddr @game_cdn_ips ct mark & 0xf0000000 == 0x10000000 ip ttl > ${pc_ttl_thresh} counter flow add @cg_ft"
-					echo "        ${ft_base} meta l4proto { tcp, udp } ip daddr @game_cdn_ips ct mark & 0xf0000000 == 0x20000000 ip ttl <= ${pc_ttl_thresh} counter flow add @cg_ft"
-				fi
-				echo "        ${ft_base} meta l4proto tcp ${ft_tcp_cond}${ft_bytes}ct mark & 0xf0000000 == 0x10000000 ip ttl > ${pc_ttl_thresh} counter flow add @cg_ft"
-				echo "        ${ft_base} meta l4proto tcp ${ft_tcp_cond}${ft_bytes}ct mark & 0xf0000000 == 0x20000000 ip ttl <= ${pc_ttl_thresh} counter flow add @cg_ft"
-				if [ "$per_packet_l3" = "0" ] && [ "$desync_reorder" = "0" ]; then
-					echo "        ${ft_base} tcp dport 443 ${ft_bytes}ct mark & 0xf0000000 == 0x10000000 ip ttl > ${pc_ttl_thresh} counter flow add @cg_ft"
-					echo "        ${ft_base} tcp dport 443 ${ft_bytes}ct mark & 0xf0000000 == 0x20000000 ip ttl <= ${pc_ttl_thresh} counter flow add @cg_ft"
-				fi
-				if [ "$per_packet_l3" = "0" ]; then
-					echo "        ${ft_base} meta l4proto udp ${ft_bytes}ct mark & 0xf0000000 == 0x10000000 ip ttl > ${pc_ttl_thresh} counter flow add @cg_ft"
-					echo "        ${ft_base} meta l4proto udp ${ft_bytes}ct mark & 0xf0000000 == 0x20000000 ip ttl <= ${pc_ttl_thresh} counter flow add @cg_ft"
-				fi
-			else
-				local ft_ttl=""
-				if [ "$ttl_enabled" = "1" ]; then
-					if [ "$mode" = "single_mb" ]; then
-						ft_ttl="ip ttl <= ${pc_ttl_thresh} "
-					else
-						ft_ttl="ip ttl > ${pc_ttl_thresh} "
-					fi
-				fi
-				if [ "$dpi_split" = "1" ]; then
-					echo "        ${ft_base} meta l4proto { tcp, udp } ip daddr @game_cdn_ips ${ft_ttl}counter flow add @cg_ft"
-				fi
-				echo "        ${ft_base} meta l4proto tcp ${ft_tcp_cond}${ft_bytes}${ft_ttl}counter flow add @cg_ft"
-				if [ "$per_packet_l3" = "0" ] && [ "$desync_reorder" = "0" ]; then
-					echo "        ${ft_base} tcp dport 443 ${ft_bytes}${ft_ttl}counter flow add @cg_ft"
-				fi
-				if [ "$per_packet_l3" = "0" ]; then
-					echo "        ${ft_base} meta l4proto udp ${ft_bytes}${ft_ttl}counter flow add @cg_ft"
-				fi
-			fi
-		fi
 		echo "    }"
 
 		# 5. OUTPUT guard: suppress router ICMP redirect/unreachable leaks & router-originated STUN probes
@@ -619,15 +649,19 @@ cg_apply_nft_rules() {
 		if [ "$uarf_active" = "1" ] && [ "$need_nfq" = "1" ]; then
 			echo "    chain postrouting_uarf {"
 			echo "        type filter hook postrouting priority mangle - 5; policy accept;"
+			# Hot-path Rule #1: exit WAN->LAN download traffic (80%+ of packets) immediately when desync_inject/homeproxy off
+			if [ "$desync_inject" = "0" ] && [ "$homeproxy_en" = "0" ]; then
+				echo "        iifname != ${lan_in_expr} return"
+			fi
 			# 0x200cf (desync_inject fake low-TTL packets & PortalRelay): bypass NFQUEUE AND keep 0x200cf intact
-			# so postrouting_mangle (priority mangle) ALSO skips TTL/DSCP mutation and clears the low 20-bit mark.
 			echo "        meta mark & 0x000fffff == 0x200cf counter return comment \"cg_desync_bypass\""
-			# 0x200ce (desync_reorder real split TCP halves): skip NFQUEUE re-entry, clear 0x200ce, and continue to postrouting_mangle.
-			echo "        meta mark & 0x000fffff == 0x200ce meta mark set meta mark & 0xfff00000 counter return comment \"cg_desync_bypass\""
-			# Sync eBPF TC fast-path marks while preserving upper 12 bits (24-WAN CampusMWAN 0xfc000000 + QoS media 0x01000000)
+			# 0x200ce (desync_reorder real split TCP halves): skip NFQUEUE re-entry, clear 0x200ce, continue to postrouting_mangle.
+			[ "$desync_reorder" = "1" ] && echo "        meta mark & 0x000fffff == 0x200ce meta mark set meta mark & 0xfff00000 counter return comment \"cg_desync_bypass\""
+			# Empty TCP ACK bypass stamped by uarf-ebpf (very high hit rate on download streams!)
+			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002e meta mark set meta mark & 0xfff00000 counter return comment \"cg_ebpf_fast\""
+			# Sync eBPF TC fast-path UA marks while preserving upper 12 bits (CampusMWAN 0xfc000000 + QoS media 0x01000000)
 			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002c ct mark set ct mark & 0xfc000000 | 44 meta mark set meta mark & 0xfff00000 counter return comment \"cg_ebpf_ua\""
 			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002d ct mark set ct mark & 0xfc000000 | 44 meta mark set meta mark & 0xfff00000 counter return comment \"cg_ebpf_ua\""
-			echo "        meta l4proto tcp ct direction original meta mark & 0x000fffff == 0x2002e meta mark set meta mark & 0xfff00000 counter return comment \"cg_ebpf_fast\""
 			if [ "$desync_inject" = "1" ]; then
 				echo "        ct direction reply iifname ${non_wan_out} return"
 				echo "        ct direction reply ip saddr { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15 } return"
@@ -637,29 +671,23 @@ cg_apply_nft_rules() {
 				fi
 				echo "        oifname ${lan_in_expr} fib saddr type != local fib daddr type != local meta l4proto tcp ct direction reply tcp flags & (syn | ack) == (syn | ack) tcp sport != 22 counter ${pc_q_expr}"
 			fi
-			# Inspect LAN-forwarded WAN traffic (and HomeProxy/sing-box DIRECT outbound flows marked 0x64 when enabled),
-			# while exempting router-originated portal/esurfing/weblogin clients & local/TUN/WG/FakeIP/private/multicast.
 			if [ "$homeproxy_en" = "1" ]; then
 				echo "        iifname != ${lan_in_expr} meta mark & 0x000000ff != 0x64 return"
-			else
+			elif [ "$desync_inject" = "1" ]; then
 				echo "        iifname != ${lan_in_expr} return"
+			fi
+			# Heat-sorted hot exits BEFORE large private CIDR sets (saves 9-CIDR + 4-CIDR interval lookups on 95%+ TCP):
+			[ "$per_packet_l3" = "0" ] && echo "        iifname \"$lan_dev\" meta l4proto tcp ct direction original ct mark & 0x03ffffff == 43 counter return comment \"cg_non_http\""
+			if [ "$per_packet_l3" = "0" ] && [ "$desync_reorder" = "0" ]; then
+				echo "        iifname \"$lan_dev\" meta l4proto tcp tcp dport { 443, 2099, 5222, 5223, 8393-8400 } tcp flags & (syn | ack) != syn counter return comment \"cg_enc_bypass\""
 			fi
 			echo "        oifname ${non_wan_out} return"
 			echo "        tcp dport 22 return"
 			echo "        ip daddr { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 255.255.255.255 } return"
 			echo "        ip6 daddr { ::1/128, fc00::/7, fe80::/10, ff00::/8 } return"
-			# Bypass userspace NFQUEUE/UA rewriting for known game patch CDNs & game servers (L3 eBPF IPID & postrouting_mangle TTL/DSCP remain active)
 			if [ "$dpi_split" = "1" ]; then
 				echo "        ip daddr @game_cdn_ips counter return comment \"cg_game_cdn\""
 			fi
-			# When Aya eBPF TCX handles L3 IPID/TCP-Win on $lan_dev (NOT ppp0..ppp7 or router OUTPUT!) and desync_reorder is off,
-			# bypass userspace NFQUEUE for non-SYN encrypted HTTPS (443) & game XMPP/auth TCP ports.
-			if [ "$per_packet_l3" = "0" ] && [ "$desync_reorder" = "0" ]; then
-				echo "        iifname \"$lan_dev\" meta l4proto tcp tcp dport { 443, 2099, 5222, 5223, 8393-8400 } tcp flags & (syn | ack) != syn counter return comment \"cg_enc_bypass\""
-			fi
-			# Skip confirmed non-HTTP flows (ct mark lower bits == 43) ONLY for $lan_dev where uarf-ebpf TCX handles per-packet IPID=0.
-			[ "$per_packet_l3" = "0" ] && echo "        iifname \"$lan_dev\" meta l4proto tcp ct direction original ct mark & 0x03ffffff == 43 counter return comment \"cg_non_http\""
-			# PPPoE-Server (ppp0..ppp7) & HomeProxy DIRECT bypass br-lan TCX: force UDP through NFQUEUE for IPID=0 even when per_packet_l3=0.
 			if [ "$per_packet_l3" = "0" ] && [ "$pppoe_srv_en" = "1" ]; then
 				echo "        iifname { \"ppp0\", \"ppp1\", \"ppp2\", \"ppp3\", \"ppp4\", \"ppp5\", \"ppp6\", \"ppp7\" } meta l4proto udp ct direction original counter ${pc_q_expr} comment \"cg_nfq_pc\""
 			fi
@@ -690,10 +718,12 @@ cg_apply_nft_rules() {
 		fi
 		echo "    chain postrouting_mangle {"
 		echo "        type filter hook postrouting priority mangle; policy accept;"
+		echo "        oifname ${non_wan_out} return"
 		echo "        meta mark & 0x000fffff == 0x200cf meta mark set meta mark & 0xfff00000 return"
 		if [ "$dscp_zero" = "1" ]; then
-			echo "        oifname != ${non_wan_out} counter ip dscp set cs0 comment \"cg_dscp\""
-			[ "$ipv6_guard" = "0" ] && echo "        oifname != ${non_wan_out} counter ip6 dscp set cs0 comment \"cg_dscp\""
+			# Guard with `!= cs0` so 99% of packets already at DSCP=0 skip payload write & L3 checksum recompute!
+			echo "        ip dscp != cs0 counter ip dscp set cs0 comment \"cg_dscp\""
+			[ "$ipv6_guard" = "0" ] && echo "        ip6 dscp != cs0 counter ip6 dscp set cs0 comment \"cg_dscp\""
 		fi
 		if [ "$ttl_enabled" = "1" ]; then
 			local ttl_cond="" hop_cond=""
@@ -703,12 +733,12 @@ cg_apply_nft_rules() {
 			fi
 			if [ "$mode" = "dual_split" ]; then
 				if [ -n "$wan_pc_dev" ]; then
-					echo "        oifname \"$wan_pc_dev\" ${ttl_cond}counter ip ttl set ${pc_wire_ttl} comment \"cg_ttl\""
-					[ "$ipv6_guard" = "0" ] && echo "        oifname \"$wan_pc_dev\" ${hop_cond}counter ip6 hoplimit set ${pc_wire_ttl} comment \"cg_ttl\""
+					echo "        oifname \"$wan_pc_dev\" ip ttl != ${pc_wire_ttl} ${ttl_cond}counter ip ttl set ${pc_wire_ttl} comment \"cg_ttl\""
+					[ "$ipv6_guard" = "0" ] && echo "        oifname \"$wan_pc_dev\" ip6 hoplimit != ${pc_wire_ttl} ${hop_cond}counter ip6 hoplimit set ${pc_wire_ttl} comment \"cg_ttl\""
 				fi
 				if [ -n "$wan_mb_dev" ]; then
-					echo "        oifname \"$wan_mb_dev\" ${ttl_cond}counter ip ttl set ${mb_wire_ttl} comment \"cg_ttl\""
-					[ "$ipv6_guard" = "0" ] && echo "        oifname \"$wan_mb_dev\" ${hop_cond}counter ip6 hoplimit set ${mb_wire_ttl} comment \"cg_ttl\""
+					echo "        oifname \"$wan_mb_dev\" ip ttl != ${mb_wire_ttl} ${ttl_cond}counter ip ttl set ${mb_wire_ttl} comment \"cg_ttl\""
+					[ "$ipv6_guard" = "0" ] && echo "        oifname \"$wan_mb_dev\" ip6 hoplimit != ${mb_wire_ttl} ${hop_cond}counter ip6 hoplimit set ${mb_wire_ttl} comment \"cg_ttl\""
 				fi
 			else
 				local eff_ttl="$ttl_value"
@@ -717,8 +747,8 @@ cg_apply_nft_rules() {
 					[ "$eff_ttl" = "128" ] && eff_ttl="127"
 					[ "$eff_ttl" = "64" ] && eff_ttl="63"
 				fi
-				echo "        oifname != ${non_wan_out} ${ttl_cond}counter ip ttl set $eff_ttl comment \"cg_ttl\""
-				[ "$ipv6_guard" = "0" ] && echo "        oifname != ${non_wan_out} ${hop_cond}counter ip6 hoplimit set $eff_ttl comment \"cg_ttl\""
+				echo "        ip ttl != $eff_ttl ${ttl_cond}counter ip ttl set $eff_ttl comment \"cg_ttl\""
+				[ "$ipv6_guard" = "0" ] && echo "        ip6 hoplimit != $eff_ttl ${hop_cond}counter ip6 hoplimit set $eff_ttl comment \"cg_ttl\""
 			fi
 		fi
 		echo "    }"

@@ -3,6 +3,7 @@
 'require rpc';
 'require ui';
 'require poll';
+'require campusauth.ui as caui';
 
 var callStatus = rpc.declare({
 	object: 'luci.multidial',
@@ -64,6 +65,8 @@ return view.extend({
 				parent_dev: 'eth1',
 				balance_mode: 'weighted',
 				sticky_mode: 'flow',
+				esurfing_installed: true,
+				mwan_installed: true,
 				summary: { total_lines: 0, ip_ready: 0, auth_running: 0, mwan_online: 0 },
 				tabs: {}
 			};
@@ -71,27 +74,23 @@ return view.extend({
 	},
 
 	_injectCss: function() {
-		if (document.getElementById('md-css')) return;
+		if (document.getElementById('cw-md-css')) return;
 		var s = document.createElement('style');
-		s.id = 'md-css';
+		s.id = 'cw-md-css';
 		s.textContent = [
-			'.md-page{max-width:1120px;font-variant-numeric:tabular-nums;}',
-			'.md-head{margin-bottom:14px;}',
-			'.md-title{font-size:22px;font-weight:700;margin:0 0 6px;}',
-			'.md-desc{font-size:13px;opacity:.78;margin:0 0 12px;line-height:1.55;}',
 			'.md-enable-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;}',
 			'.md-check{display:inline-flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer;}',
 			'.md-check input[type="checkbox"]{width:16px;height:16px;margin:0;cursor:pointer;}',
 			'.md-check-tip{font-size:12.5px;opacity:.72;}',
 			'.md-adv{display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12.5px;}',
 			'.md-adv select,.md-adv input{height:28px;font-size:12px;padding:0 8px;border-radius:6px;}',
-			'.md-summary{font-size:13px;opacity:.85;margin:6px 0 14px;display:flex;flex-wrap:wrap;align-items:center;gap:10px;}',
-			'.md-tabs{display:inline-flex;gap:0;border:1px solid rgba(128,128,128,.28);border-radius:8px;overflow:hidden;margin-bottom:10px;background:rgba(128,128,128,.04);}',
+			'.md-summary{font-size:13px;opacity:.88;margin:6px 0 0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;}',
+			'.md-tabs{display:inline-flex;gap:0;border:1px solid var(--cw-bd,rgba(128,128,128,.28));border-radius:8px;overflow:hidden;margin-bottom:10px;background:var(--cw-bg,rgba(128,128,128,.04));}',
 			'.md-tab{border:none;background:transparent;padding:7px 16px;font-size:13px;font-weight:500;cursor:pointer;color:inherit;transition:background .15s,color .15s;}',
 			'.md-tab:not(:last-child){border-right:1px solid rgba(128,128,128,.22);}',
 			'.md-tab.active{background:#2563eb;color:#fff;font-weight:600;}',
 			'.md-hint{font-size:12.5px;opacity:.75;margin:0 0 12px;line-height:1.5;}',
-			'.md-card{border:1px solid rgba(128,128,128,.22);border-radius:10px;overflow:hidden;background:rgba(128,128,128,.025);}',
+			'.md-tbl-card{padding:0;overflow:hidden;}',
 			'.md-tbl{width:100%;border-collapse:collapse;font-size:13px;}',
 			'.md-tbl th{padding:10px 12px;text-align:left;font-size:12.5px;font-weight:600;opacity:.78;border-bottom:1px solid rgba(128,128,128,.22);background:rgba(128,128,128,.05);}',
 			'.md-tbl td{padding:8px 12px;border-bottom:1px solid rgba(128,128,128,.14);vertical-align:middle;}',
@@ -109,7 +108,8 @@ return view.extend({
 			'.md-badge.down{color:#ef4444;border-color:rgba(239,68,68,.38);background:rgba(239,68,68,.08);}',
 			'.md-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;}',
 			'.md-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:14px;}',
-			'.md-foot-l,.md-foot-r{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}'
+			'.md-foot-l,.md-foot-r{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}',
+			'.md-warn-box{padding:10px 14px;border-radius:8px;border:1px solid rgba(245,158,11,.4);background:rgba(245,158,11,.08);font-size:12.5px;margin-bottom:12px;}'
 		].join('\n');
 		document.head.appendChild(s);
 	},
@@ -146,6 +146,7 @@ return view.extend({
 	},
 
 	render: function(initial) {
+		caui.injectCss();
 		this._injectCss();
 		var self = this;
 
@@ -157,6 +158,8 @@ return view.extend({
 			parent_dev: data.parent_dev || 'eth1',
 			balance_mode: data.balance_mode || 'weighted',
 			sticky_mode: data.sticky_mode || 'flow',
+			esurfing_installed: data.esurfing_installed !== false,
+			mwan_installed: data.mwan_installed !== false,
 			summary: data.summary || { total_lines: 0, ip_ready: 0, auth_running: 0, mwan_online: 0 },
 			tabs: {
 				both: normalizeRows(data.tabs && data.tabs.both),
@@ -200,6 +203,7 @@ return view.extend({
 			}
 		});
 
+		var heroPillHost = E('span', {});
 		var summaryEl = E('div', { 'class': 'md-summary' });
 		var hintEl = E('p', { 'class': 'md-hint' });
 		var tbody = E('tbody', {});
@@ -211,6 +215,18 @@ return view.extend({
 			var ipOk = Number(sm.ip_ready) || 0;
 			var authOk = Number(sm.auth_running) || 0;
 			var mwOk = Number(sm.mwan_online) || 0;
+
+			heroPillHost.innerHTML = '';
+			if (!self._state.enabled) {
+				heroPillHost.appendChild(caui.pill('muted', '单线模式（多拨未启用）', false));
+			} else if (tot > 0 && mwOk === tot) {
+				heroPillHost.appendChild(caui.pill('ok', '多拨在线 ' + mwOk + '/' + tot));
+			} else if (tot > 0) {
+				heroPillHost.appendChild(caui.pill('warn', '多拨就绪 ' + mwOk + '/' + tot));
+			} else {
+				heroPillHost.appendChild(caui.pill('warn', '已启用（未填账号）'));
+			}
+
 			summaryEl.innerHTML = '';
 			summaryEl.appendChild(E('span', {},
 				'共 ' + tot + ' 条线路：接口已获取 IP ' + ipOk +
@@ -386,10 +402,33 @@ return view.extend({
 			return refreshStatusOnly();
 		}, 4);
 
-		return E('div', { 'class': 'md-page' }, [
-			E('div', { 'class': 'md-head' }, [
-				E('h2', { 'class': 'md-title' }, '多拨账号'),
-				E('p', { 'class': 'md-desc' }, '单线多拨：在同一根校园网 WAN 网线上为每个账号创建独立虚拟接口（macvlan）并独立认证，再由 CampusMWAN（eBPF）进行负载均衡。每个选项卡最多可填写 10 组账号密码。'),
+		var missing = [];
+		if (!this._state.esurfing_installed) missing.push('esurfingclient');
+		if (!this._state.mwan_installed) missing.push('campus-mwan (mwan-core)');
+
+		var nodes = [
+			E('div', { 'class': 'cw-hero' }, [
+				E('div', {}, [
+					E('div', { 'class': 'cw-hero-title' }, _('多拨账号 (单线多拨)')),
+					E('p', { 'class': 'cw-hero-desc' }, _('在同一根校园网 WAN 网线上为每个账号创建独立虚拟接口（macvlan）并独立运行广东天翼认证，再由 CampusMWAN（eBPF）进行负载均衡。每个选项卡最多可填写 10 组账号密码。'))
+				]),
+				E('div', { 'class': 'cw-hero-actions' }, [
+					heroPillHost,
+					E('a', {
+						'class': 'cbi-button cbi-button-neutral',
+						'href': L.url('admin', 'services', 'campusauth', 'esurfingclient')
+					}, _('广东天翼高级配置 →'))
+				])
+			])
+		];
+
+		if (missing.length) {
+			nodes.push(E('div', { 'class': 'md-warn-box' },
+				'提示：当前固件未检测到以下依赖组件：' + missing.join('、') + '，部分多拨或认证功能可能不可用。'));
+		}
+
+		nodes.push(
+			E('div', { 'class': 'cw-card' }, [
 				E('div', { 'class': 'md-enable-row' }, [
 					E('label', { 'class': 'md-check' }, [
 						enCb,
@@ -401,11 +440,11 @@ return view.extend({
 						E('span', { 'style': 'opacity:.75;' }, '选路策略:'), balSel
 					])
 				]),
-				summaryEl,
-				tabBar,
-				hintEl
+				summaryEl
 			]),
-			E('div', { 'class': 'md-card' }, [
+			tabBar,
+			hintEl,
+			E('div', { 'class': 'cw-card md-tbl-card' }, [
 				E('div', { 'style': 'overflow-x:auto;' }, [
 					E('table', { 'class': 'md-tbl' }, [
 						E('thead', {}, E('tr', {}, [
@@ -421,11 +460,13 @@ return view.extend({
 			E('div', { 'class': 'md-foot' }, [
 				E('div', { 'class': 'md-foot-l' }, [
 					E('a', { 'class': 'cbi-button cbi-button-neutral', 'href': L.url('admin', 'network', 'campusmwan') }, 'CampusMWAN 实时面板 →'),
-					E('a', { 'class': 'cbi-button cbi-button-neutral', 'href': L.url('admin', 'services', 'esurfingclient') }, 'ESurfing 日志与高级配置 →')
+					E('a', { 'class': 'cbi-button cbi-button-neutral', 'href': L.url('admin', 'services', 'campusauth', 'files') }, '查看认证与多拨日志 →')
 				]),
 				E('div', { 'class': 'md-foot-r' }, [refreshBtn, saveBtn])
 			])
-		]);
+		);
+
+		return E('div', { 'class': 'cw-page' }, nodes);
 	},
 
 	handleSave: null,

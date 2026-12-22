@@ -1,16 +1,18 @@
 {
   "luci-app-campusauth": {
-    "description": "Grant UCI and ubus RPC access for CampusAuth",
+    "description": "Grant UCI and ubus RPC access for CampusAuth and Single-Line Multi-Dial",
     "read": {
-      "uci": [ "campusauth", "network" ],
+      "uci": [ "campusauth", "multidial", "campusmwan", "network" ],
       "ubus": {
-        "luci.campusauth": [ "status", "log", "read_file" ]
+        "luci.campusauth": [ "status", "log", "read_file" ],
+        "luci.multidial": [ "status" ]
       }
     },
     "write": {
-      "uci": [ "campusauth", "network" ],
+      "uci": [ "campusauth", "multidial", "campusmwan", "network", "firewall" ],
       "ubus": {
-        "luci.campusauth": [ "reload", "apply_netkeeper", "test_weblogin", "test_weblogin2", "test_esurfing", "portalrelay", "apply_schedules", "auto_ifdown", "auto_ifup", "write_file" ]
+        "luci.campusauth": [ "reload", "apply_netkeeper", "test_weblogin", "test_weblogin2", "test_esurfing", "portalrelay", "apply_schedules", "auto_ifdown", "auto_ifup", "write_file" ],
+        "luci.multidial": [ "save_and_apply" ]
       }
     }
   }

@@ -32,7 +32,9 @@ return view.extend({
 		var logSel = E('select', { 'class': 'cbi-input-select' }, [
 			E('option', { 'value': 'weblogin' }, 'WebLogin 主口日志'),
 			E('option', { 'value': 'weblogin2' }, 'WebLogin 副口 (Wi-Fi/WAN2) 日志'),
-			E('option', { 'value': 'esurfing' }, '天翼 / 飞Young 日志'),
+			E('option', { 'value': 'esurfing' }, '天翼 / 飞Young (WISPr) 日志'),
+			E('option', { 'value': 'esurfingclient' }, '广东天翼 (ESurfingClient) 日志'),
+			E('option', { 'value': 'campusmwan' }, 'CampusMWAN 多拨负载均衡状态与日志'),
 			E('option', { 'value': 'mentohust1' }, 'MentoHUST 主认证日志'),
 			E('option', { 'value': 'mentohust2' }, 'MentoHUST 二级级联日志'),
 			E('option', { 'value': 'minieap' }, 'MiniEAP 日志'),

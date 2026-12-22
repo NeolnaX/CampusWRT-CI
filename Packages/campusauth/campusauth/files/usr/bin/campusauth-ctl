@@ -66,7 +66,7 @@ apply_netkeeper() {
 }
 
 status_json() {
-	local mh=0 me=0 dr=0 at=0 es=0 esc=0 wl=0 pr=0 nk=0 wd=0 psrv=0 prel=0
+	local mh=0 me=0 dr=0 at=0 es=0 esc=0 wl=0 pr=0 nk=0 wd=0 psrv=0 prel=0 md_en=0 md_lines=0 md_online=0
 	pidof mentohust >/dev/null 2>&1 && mh=1
 	pidof minieap >/dev/null 2>&1 && me=1
 	pidof dogcom >/dev/null 2>&1 && dr=1
@@ -81,13 +81,27 @@ status_json() {
 	local nk_iface
 	nk_iface="$(uci -q get campusauth.netkeeper.iface || echo wan)"
 	[ "$(uci -q get "network.${nk_iface}.proto")" = "netkeeper" ] && nk=1
+	if [ "$(uci -q get multidial.main.enabled 2>/dev/null)" = "1" ]; then
+		md_en=1
+		if [ -x /usr/bin/multidial-ctl ]; then
+			local md_json
+			md_json="$(/usr/bin/multidial-ctl status 2>/dev/null || true)"
+			if [ -n "$md_json" ]; then
+				md_lines="$(printf '%s' "$md_json" | jsonfilter -e '@.summary.total_lines' 2>/dev/null || echo 0)"
+				md_online="$(printf '%s' "$md_json" | jsonfilter -e '@.summary.mwan_online' 2>/dev/null || echo 0)"
+				[ -n "$md_lines" ] || md_lines=0
+				[ -n "$md_online" ] || md_online=0
+			fi
+		fi
+	fi
 
-	local has_mh=0 has_me=0 has_dr=0 has_at=0 has_esc=0 has_nk=0 has_srun=0 has_pppoesrv=0 has_pppoerel=0
+	local has_mh=0 has_me=0 has_dr=0 has_at=0 has_esc=0 has_mwan=0 has_nk=0 has_srun=0 has_pppoesrv=0 has_pppoerel=0
 	command -v mentohust >/dev/null 2>&1 && has_mh=1
 	command -v minieap >/dev/null 2>&1 && has_me=1
 	command -v dogcom >/dev/null 2>&1 && has_dr=1
 	command -v atclient >/dev/null 2>&1 && has_at=1
 	command -v esurfingclient >/dev/null 2>&1 && has_esc=1
+	command -v mwan-core >/dev/null 2>&1 && has_mwan=1
 	command -v campus-nk-pin >/dev/null 2>&1 && [ -n "$(ls /usr/lib/pppd/*/campus_netkeeper.so 2>/dev/null)" ] && has_nk=1
 	command -v campus-srun-sign >/dev/null 2>&1 && has_srun=1
 	command -v pppoe-server >/dev/null 2>&1 && has_pppoesrv=1
@@ -105,6 +119,11 @@ status_json() {
 {
   "wan_ip": "${wan_ip_esc}",
   "wan_proto": "${wan_proto_esc}",
+  "multidial": {
+    "enabled": ${md_en},
+    "total_lines": ${md_lines},
+    "online": ${md_online}
+  },
   "running": {
     "mentohust": ${mh},
     "minieap": ${me},
@@ -112,6 +131,7 @@ status_json() {
     "atclient": ${at},
     "esurfing": ${es},
     "esurfingclient": ${esc},
+    "multidial": ${md_en},
     "weblogin": ${wl},
     "portalrelay": ${pr},
     "netkeeper": ${nk},
@@ -125,6 +145,7 @@ status_json() {
     "dogcom": ${has_dr},
     "atclient": ${has_at},
     "esurfingclient": ${has_esc},
+    "campusmwan": ${has_mwan},
     "campus_netkeeper": ${has_nk},
     "campus_srun4k": ${has_srun},
     "pppoe_server": ${has_pppoesrv},
@@ -170,20 +191,44 @@ case "$cmd" in
 	log)
 		target="${1:-weblogin}"
 		case "$target" in
-			mentohust1)  f="/tmp/campusauth/mentohust-primary.log" ;;
-			mentohust2)  f="/tmp/campusauth/mentohust-secondary.log" ;;
-			minieap)     f="/tmp/campusauth/minieap.log" ;;
-			drcom)       f="/tmp/campusauth/dogcom.log" ;;
-			atclient)    f="/tmp/campusauth/atclient.log" ;;
-			esurfing)    f="/tmp/campusauth/esurfing.log" ;;
-			weblogin)    f="/tmp/campusauth/weblogin.log" ;;
-			weblogin2)   f="/tmp/campusauth/weblogin-secondary.log" ;;
-			portalrelay) f="/tmp/campusauth/portalrelay.log" ;;
-			watchdog)    f="/tmp/campusauth/watchdog.log" ;;
-			pppoe)       f="/tmp/campusauth/pppoe-server.log" ;;
-			*)           f="/tmp/campusauth/weblogin.log" ;;
+			esurfingclient)
+				es_cfg_dir="$(uci -q get esurfingclient.config.dir 2>/dev/null || echo /etc/esurfingclient)"
+				es_log_dir="$(esurfingclient --print-log-dir --config-dir "$es_cfg_dir" 2>/dev/null || echo /var/log/esurfing/logs)"
+				latest_log="$(ls -1t "${es_log_dir}"/*.log 2>/dev/null | head -n 1 || true)"
+				if [ -n "$latest_log" ] && [ -f "$latest_log" ]; then
+					echo "=== ${latest_log} ==="
+					tail -n 120 "$latest_log"
+				else
+					logread -e esurfingclient 2>/dev/null | tail -n 120 || echo "(empty log)"
+				fi
+				;;
+			campusmwan)
+				if [ -f /tmp/campus-mwan/mwan_stats.json ]; then
+					echo "=== /tmp/campus-mwan/mwan_stats.json ==="
+					cat /tmp/campus-mwan/mwan_stats.json
+					echo ""
+				fi
+				echo "=== logread (mwan-core / campusmwan) ==="
+				logread -e 'mwan-core\|campusmwan' 2>/dev/null | tail -n 80 || echo "(empty log)"
+				;;
+			*)
+				case "$target" in
+					mentohust1)  f="/tmp/campusauth/mentohust-primary.log" ;;
+					mentohust2)  f="/tmp/campusauth/mentohust-secondary.log" ;;
+					minieap)     f="/tmp/campusauth/minieap.log" ;;
+					drcom)       f="/tmp/campusauth/dogcom.log" ;;
+					atclient)    f="/tmp/campusauth/atclient.log" ;;
+					esurfing)    f="/tmp/campusauth/esurfing.log" ;;
+					weblogin)    f="/tmp/campusauth/weblogin.log" ;;
+					weblogin2)   f="/tmp/campusauth/weblogin-secondary.log" ;;
+					portalrelay) f="/tmp/campusauth/portalrelay.log" ;;
+					watchdog)    f="/tmp/campusauth/watchdog.log" ;;
+					pppoe)       f="/tmp/campusauth/pppoe-server.log" ;;
+					*)           f="/tmp/campusauth/weblogin.log" ;;
+				esac
+				[ -f "$f" ] && tail -n 120 "$f" || echo "(empty log)"
+				;;
 		esac
-		[ -f "$f" ] && tail -n 120 "$f" || echo "(empty log)"
 		;;
 	*)
 		echo "Usage: campusauth-ctl {status|apply-netkeeper|test-esurfing|test-weblogin|portalrelay-start|portalrelay-stop|apply-schedules|auto-ifdown|auto-ifup|log <name>}"

@@ -55,6 +55,11 @@ return view.extend({
 				if (r[item.runKey]) activeList.push(item.label);
 			});
 			if (r.esurfingclient) activeList.push('广东天翼 ESurfingClient');
+			if (cur.multidial && cur.multidial.enabled) {
+				var mdTot = Number(cur.multidial.total_lines) || 0;
+				var mdOn = Number(cur.multidial.online) || 0;
+				activeList.push('单线多拨 (' + mdOn + '/' + mdTot + ' 在线)');
+			}
 			if (r.watchdog) activeList.push('断网看门狗');
 			if (r.pppoe_server) activeList.push('PPPoE-Srv');
 			if (r.pppoe_relay) activeList.push('PPPoE-Relay');
@@ -65,6 +70,7 @@ return view.extend({
 				['dogcom', 'dogcom'],
 				['atclient', 'atclient'],
 				['esurfingclient', 'esurfingclient'],
+				['campusmwan', 'mwan-core'],
 				['campus_netkeeper', 'netkeeper.so'],
 				['pppoe_server', 'pppoe-srv'],
 				['pppoe_relay', 'pppoe-relay']
@@ -79,6 +85,10 @@ return view.extend({
 					E('div', { 'class': 'cw-hero-actions' }, [
 						caui.pill(cur.wan_ip && cur.wan_ip !== 'none' ? 'ok' : 'warn',
 							'WAN: ' + (cur.wan_ip || '未获 IP') + ' (' + (cur.wan_proto || '-') + ')'),
+						E('a', {
+							'class': 'cbi-button cbi-button-neutral',
+							'href': L.url('admin', 'services', 'campusauth', 'multidial')
+						}, _('多拨账号 →')),
 						E('a', {
 							'class': 'cbi-button cbi-button-action',
 							'href': L.url('admin', 'services', 'campusauth', 'files')
@@ -259,14 +269,21 @@ return view.extend({
 		o = s.option(form.Value, 'conf_file', _('配置文件路径（可在“脚本编辑与日志”在线修改）')); o.default = '/etc/campusauth/dogcom.conf';
 
 		/* 5. ESurfing */
-		s = m.section(form.NamedSection, 'esurfing', 'esurfing', _('天翼校园 / 飞Young（云南 & 湖北 WISPr；广东天翼请使用独立 ESurfingClient）'));
+		s = m.section(form.NamedSection, 'esurfing', 'esurfing', _('天翼校园 / 飞Young（云南 & 湖北 WISPr；广东天翼请使用本中心上方「广东天翼 (ESurfing)」或「多拨账号」标签页）'));
 		bindProtoSection('esurfing', s);
 		o = s.option(form.Button, '_open_esurfingclient', _('广东天翼校园客户端 (ESurfingClient-CVersion)'),
-			_('广东高校电信天翼加密认证（多账号 / 时间窗 / 多线标记）已完整集成独立管理页面。'));
-		o.inputtitle = _('前往 服务 → ESurfing 客户端 →');
+			_('广东高校电信天翼加密认证（单线高级配置 / 时间窗 / 服务器设置）已整合至认证中心子标签页。'));
+		o.inputtitle = _('前往「广东天翼 (ESurfing)」标签页 →');
 		o.inputstyle = 'action';
 		o.onclick = function() {
-			window.location.href = L.url('admin', 'services', 'esurfingclient');
+			window.location.href = L.url('admin', 'services', 'campusauth', 'esurfingclient');
+		};
+		o = s.option(form.Button, '_open_multidial', _('广东天翼单线多拨 (macvlan + CampusMWAN)'),
+			_('支持最多 10 组账号同时建立有线 + 无线双通道并接入 eBPF 负载均衡。'));
+		o.inputtitle = _('前往「多拨账号」标签页 →');
+		o.inputstyle = 'apply';
+		o.onclick = function() {
+			window.location.href = L.url('admin', 'services', 'campusauth', 'multidial');
 		};
 		o = s.option(form.Flag, 'enabled', _('启用天翼/飞Young认证')); o.rmempty = false;
 		o = s.option(form.ListValue, 'profile', _('省区协议模板'));

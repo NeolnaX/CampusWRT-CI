@@ -25,7 +25,7 @@ case "$1" in
 				input="$(cat)"
 				name="$(printf '%s' "$input" | jsonfilter -e '@.name' 2>/dev/null || echo weblogin)"
 				case "$name" in
-					mentohust1|mentohust2|minieap|drcom|atclient|esurfing|weblogin|weblogin2|portalrelay|watchdog|pppoe) ;;
+					mentohust1|mentohust2|minieap|drcom|atclient|esurfing|esurfingclient|campusmwan|weblogin|weblogin2|portalrelay|watchdog|pppoe) ;;
 					*) name="weblogin" ;;
 				esac
 				txt="$(/usr/bin/campusauth-ctl log "$name" | tr -d '\000-\010\013\014\016-\037')"

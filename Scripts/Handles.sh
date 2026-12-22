@@ -236,6 +236,26 @@ if os.path.isfile(acl_path):
     with open(acl_path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(acl, f, ensure_ascii=False, indent=4)
         f.write("\n")
+
+# (f) luci-app-esurfingclient menu: fold into CampusAuth Center (admin/services/campusauth/esurfingclient)
+menu_path = os.path.join(root, "luci-app-esurfingclient", "rootfs", "usr", "share", "luci", "menu.d", "luci-app-esurfingclient.json")
+if os.path.isfile(menu_path):
+    folded_menu = {
+        "admin/services/campusauth/esurfingclient": {
+            "title": "广东天翼 (ESurfing)",
+            "order": 14,
+            "action": {
+                "type": "view",
+                "path": "esurfingclient"
+            },
+            "depends": {
+                "acl": ["luci-app-esurfingclient"]
+            }
+        }
+    }
+    with open(menu_path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(folded_menu, f, ensure_ascii=False, indent=4)
+        f.write("\n")
 PYEOF
 	chmod +x "$ES_DIR/esurfingclient/files/etc/init.d/esurfingclient"
 fi

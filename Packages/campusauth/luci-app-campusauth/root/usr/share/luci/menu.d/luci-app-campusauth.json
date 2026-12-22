@@ -18,14 +18,6 @@
       "path": "campusauth/auth"
     }
   },
-  "admin/services/campusauth/multidial": {
-    "title": "多拨账号",
-    "order": 12,
-    "action": {
-      "type": "view",
-      "path": "campusauth/multidial"
-    }
-  },
   "admin/services/campusauth/ops": {
     "title": "定时任务 / 看门狗 / PPPoE",
     "order": 15,

@@ -37,7 +37,7 @@ define Build/Compile
 endef
 
 define Package/campusauth/install
-	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/init.d $(1)/etc/campusauth $(1)/etc/mentohust
+	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/init.d $(1)/etc/uci-defaults $(1)/etc/campusauth $(1)/etc/mentohust
 	$(INSTALL_DIR) $(1)/lib/campusauth $(1)/usr/bin
 
 	$(INSTALL_CONF) ./files/etc/config/campusauth $(1)/etc/config/campusauth
@@ -46,6 +46,7 @@ define Package/campusauth/install
 	chmod 0600 $(1)/etc/config/campusauth $(1)/etc/config/multidial $(1)/etc/campusauth/dogcom.conf
 	$(INSTALL_BIN) ./files/etc/campusauth/weblogin-custom.sh $(1)/etc/campusauth/weblogin-custom.sh
 	$(INSTALL_BIN) ./files/etc/init.d/campusauth $(1)/etc/init.d/campusauth
+	$(INSTALL_BIN) ./files/etc/uci-defaults/99-campusauth $(1)/etc/uci-defaults/99-campusauth
 
 	$(INSTALL_DATA) ./files/lib/campusauth/common.sh $(1)/lib/campusauth/common.sh
 	$(INSTALL_BIN) ./files/lib/campusauth/mentohust_runner.sh $(1)/lib/campusauth/mentohust_runner.sh

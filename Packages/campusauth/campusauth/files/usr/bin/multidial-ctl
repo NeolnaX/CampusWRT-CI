@@ -429,9 +429,9 @@ function sync_campusmwan(cfg, lines) {
 		u.set('campusmwan', l.iface, 'table_id', `${l.table_id}`);
 		u.set('campusmwan', l.iface, 'probe_mode', 'tcp');
 		u.set('campusmwan', l.iface, 'targets', cfg.probe_targets);
-		u.set('campusmwan', l.iface, 'interval_ms', '2000');
-		u.set('campusmwan', l.iface, 'timeout_ms', '1000');
-		u.set('campusmwan', l.iface, 'down_count', '3');
+		u.set('campusmwan', l.iface, 'interval_ms', '3000');
+		u.set('campusmwan', l.iface, 'timeout_ms', '1500');
+		u.set('campusmwan', l.iface, 'down_count', '5');
 		u.set('campusmwan', l.iface, 'up_count', '2');
 	}
 	u.commit('campusmwan');
@@ -505,6 +505,11 @@ function apply_multidial() {
 
 	const active_ifaces = [];
 	if (active_run) {
+		// Deprioritize unauthenticated parent WAN default route (metric 200) below authenticated
+		// md_* interfaces (metric 100+) so router-local NTP & probes exit an authenticated line.
+		if (u_net.get('network', cfg.parent_iface)) {
+			u_net.set('network', cfg.parent_iface, 'metric', '200');
+		}
 		for (let l in lines) {
 			const dev_sid = `dev_${l.iface}`;
 			const mac = derive_mac(parent_dev, l.role, l.role_byte, l.line_no, cfg.mac_oui_mode);
@@ -525,6 +530,8 @@ function apply_multidial() {
 
 			push(active_ifaces, l.iface);
 		}
+	} else if (u_net.get('network', cfg.parent_iface, 'metric') == '200') {
+		u_net.set('network', cfg.parent_iface, 'metric', '10');
 	}
 	u_net.commit('network');
 

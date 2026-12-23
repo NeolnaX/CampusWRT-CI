@@ -103,19 +103,37 @@ if [ -f /etc/config/wireless ]; then
 	idx=0
 	while uci -q get "wireless.@wifi-iface[\$idx]" >/dev/null 2>&1; do
 		if [ "\$(uci -q get "wireless.@wifi-iface[\$idx].mode" || echo ap)" = "ap" ]; then
-			uci -q set "wireless.@wifi-iface[\$idx].ssid=\$SSID"
-			if [ "\${#KEY}" -ge 8 ]; then
-				uci -q set "wireless.@wifi-iface[\$idx].encryption=psk2+ccmp"
-				uci -q set "wireless.@wifi-iface[\$idx].key=\$KEY"
-			fi
-			changed=1
+			cur_ssid="\$(uci -q get "wireless.@wifi-iface[\$idx].ssid" || true)"
+			cur_enc="\$(uci -q get "wireless.@wifi-iface[\$idx].encryption" || true)"
+			cur_key="\$(uci -q get "wireless.@wifi-iface[\$idx].key" || true)"
+			# Only write factory default SSID/key on fresh stock OpenWrt/ImmortalWrt installs
+			# (never clobber customized Wi-Fi credentials during keep-settings sysupgrade).
+			case "\$cur_ssid" in
+				""|OpenWrt|OpenWrt-*|ImmortalWrt|ImmortalWrt-*|LEDE|LEDE-*)
+					uci -q set "wireless.@wifi-iface[\$idx].ssid=\$SSID"
+					if [ "\${#KEY}" -ge 8 ]; then
+						uci -q set "wireless.@wifi-iface[\$idx].encryption=psk2+ccmp"
+						uci -q set "wireless.@wifi-iface[\$idx].key=\$KEY"
+					fi
+					changed=1
+					;;
+				*)
+					if [ -z "\$cur_key" ] && { [ -z "\$cur_enc" ] || [ "\$cur_enc" = "none" ]; } && [ "\${#KEY}" -ge 8 ]; then
+						uci -q set "wireless.@wifi-iface[\$idx].encryption=psk2+ccmp"
+						uci -q set "wireless.@wifi-iface[\$idx].key=\$KEY"
+						changed=1
+					fi
+					;;
+			esac
 		fi
 		idx=\$((idx + 1))
 	done
 	idx=0
 	while uci -q get "wireless.@wifi-device[\$idx]" >/dev/null 2>&1; do
-		uci -q set "wireless.@wifi-device[\$idx].disabled=0"
-		changed=1
+		cur_dis="\$(uci -q get "wireless.@wifi-device[\$idx].disabled" || true)"
+		if [ "\$cur_dis" = "1" ] && [ "\$changed" -eq 1 ]; then
+			uci -q set "wireless.@wifi-device[\$idx].disabled=0"
+		fi
 		idx=\$((idx + 1))
 	done
 	[ "\$changed" -eq 1 ] && uci -q commit wireless

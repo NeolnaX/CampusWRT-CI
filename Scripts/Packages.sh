@@ -157,6 +157,13 @@ UPDATE_PACKAGE "minieap" "ysc3839/openwrt-minieap" "master" "" "$(LOOKUP_LOCK_CO
 UPDATE_PACKAGE "dogcom" "mchome/openwrt-dogcom" "master" "" "$(LOOKUP_LOCK_COMMIT "mchome/openwrt-dogcom" "master")"
 UPDATE_PACKAGE "atclient" "lyq1996/openwrt-atclient" "master" "" "$(LOOKUP_LOCK_COMMIT "lyq1996/openwrt-atclient" "master")"
 UPDATE_PACKAGE "esurfingclient" "BadGhost520/ESurfingClient-CVersion" "master" "" "$(LOOKUP_LOCK_COMMIT "BadGhost520/ESurfingClient-CVersion" "master")" "luci-app-esurfingclient"
+# Harden esurfingclient procd respawn (unlimited retries, 30s backoff) so overnight campus
+# maintenance outages >3.5 min never trigger a permanent procd crash loop.
+if [ -d ./package/ESurfingClient-CVersion ]; then
+	find ./package/ESurfingClient-CVersion -type f -exec grep -l 'procd_set_param respawn' {} + 2>/dev/null | while IFS= read -r f; do
+		sed -i -E 's/procd_set_param respawn[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+[0-9]+/procd_set_param respawn 300 30 0/g' "$f"
+	done
+fi
 
 # 4. Local Clean-Room CampusGuard & CampusAuth Packages (x86_64 & ARM shared)
 echo "=== Installing local CampusGuard & CampusAuth packages ==="

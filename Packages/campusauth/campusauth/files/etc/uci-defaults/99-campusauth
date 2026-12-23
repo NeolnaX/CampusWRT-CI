@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# First-boot CampusAuth daemon hygiene:
+# 1. Disable standalone dialer init scripts (CampusAuth launches them on demand);
+#    prevents unconfigured mentohust 6x procd crash loop on boot.
+# 2. Harden esurfingclient respawn to infinite retry (300 30 0) against overnight outages.
+
+for svc in mentohust minieap dogcom atclient; do
+	if [ -x "/etc/init.d/${svc}" ]; then
+		"/etc/init.d/${svc}" stop >/dev/null 2>&1 || true
+		"/etc/init.d/${svc}" disable >/dev/null 2>&1 || true
+	fi
+done
+
+if [ -f /etc/init.d/esurfingclient ]; then
+	sed -i -E 's/procd_set_param respawn[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+[0-9]+/procd_set_param respawn 300 30 0/g' /etc/init.d/esurfingclient 2>/dev/null || true
+fi
+
+exit 0

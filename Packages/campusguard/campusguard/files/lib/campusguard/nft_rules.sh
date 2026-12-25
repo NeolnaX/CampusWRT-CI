@@ -360,7 +360,7 @@ cg_apply_nft_rules() {
 				fi
 			}
 			config_load campusmwan
-			config_foreach _cg_collect_mwan_ft wan
+			config_foreach _cg_collect_mwan_ft interface
 			config_load campusguard
 		fi
 		[ "$ft_count" -ge 2 ] && ft_active=1

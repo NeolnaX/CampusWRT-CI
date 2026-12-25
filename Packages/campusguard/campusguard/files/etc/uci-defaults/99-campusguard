@@ -77,6 +77,15 @@ if [ -f /etc/config/https-dns-proxy ]; then
 		uci set https-dns-proxy.@https-dns-proxy[-1].group='nogroup'
 	fi
 	uci commit https-dns-proxy
+	# When CampusGuard is disabled or set to campus_dhcp (e.g., keep-settings sysupgrade),
+	# disable S20https-dns-proxy immediately so it never wastes ~18 MB RAM on 256MB routers.
+	cg_dns_mode="$(uci -q get campusguard.main.dns_upstream_mode || echo doh)"
+	if [ "$cg_enabled" != "1" ] || [ "$cg_dns_mode" != "doh" ]; then
+		if [ -x /etc/init.d/https-dns-proxy ]; then
+			/etc/init.d/https-dns-proxy stop >/dev/null 2>&1 || true
+			/etc/init.d/https-dns-proxy disable >/dev/null 2>&1 || true
+		fi
+	fi
 fi
 
 # 6. Disable standalone uarf init script when CampusGuard orchestrates it
@@ -86,10 +95,11 @@ if [ -x /etc/init.d/uarf ]; then
 fi
 
 # 7. Packet Steering policy:
-#    - On Qualcomm NSS hardware (/proc/sys/dev/nss or ECM), disable OpenWrt software
-#      packet_steering so it never stacks rps_cpus=2 onto br-lan/macvlan on top of NSS queues.
+#    - On Qualcomm NSS hardware (runtime sysfs/debugfs OR installed NSS/ECM init scripts,
+#      since uci-defaults at S10boot runs before S19nss loads NSS modules), disable OpenWrt
+#      software packet_steering so it never stacks rps_cpus=2 on top of NSS queues.
 #    - On non-NSS >=2-core devices, enable Packet Steering + RFS baseline.
-if [ -d /proc/sys/dev/nss ] || [ -d /sys/kernel/debug/ecm ]; then
+if [ -d /proc/sys/dev/nss ] || [ -d /sys/kernel/debug/ecm ] || [ -x /etc/init.d/nss ] || [ -x /etc/init.d/qca-nss-ecm ]; then
 	uci -q set network.@globals[0].packet_steering='0' || true
 	uci -q delete network.@globals[0].steering_flows 2>/dev/null || true
 	uci -q commit network || true

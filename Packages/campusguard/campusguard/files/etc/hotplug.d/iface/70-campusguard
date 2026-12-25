@@ -137,6 +137,10 @@ if [ "$INTERFACE" = "$wan_pc" ] || [ "$INTERFACE" = "$wan_mb" ]; then
 		fi
 	fi
 
+	if [ -d /sys/module/ecm ]; then
+		cg_enforce_flow_offload_safety "$flow_offload_mode"
+	fi
+
 	cg_apply_nft_rules \
 		"$mode" "$ttl_enabled" "$ttl_value" "$tracert" "$dscp_zero" "$icmp_filter" \
 		"$dns_hijack" "$dns_block_tcp53" "$ntp_hijack" "$block_quic" "$ipv6_guard" \

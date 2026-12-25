@@ -505,6 +505,13 @@ cg_clear_dns_rules() {
 			uci set dhcp.@dnsmasq[0].filter_aaaa='0'
 			changed_dhcp=1
 		fi
+	elif [ -x /etc/init.d/https-dns-proxy ] && [ "$(uci -q get https-dns-proxy.config.dnsmasq_config_update 2>/dev/null || true)" = "-" ]; then
+		# Catch keep-settings sysupgrade where S20https-dns-proxy was re-enabled by the new image
+		# even though CampusGuard was already disabled and CG_DNS_MANAGED was previously cleared.
+		if pidof https-dns-proxy >/dev/null 2>&1 || /etc/init.d/https-dns-proxy enabled 2>/dev/null; then
+			/etc/init.d/https-dns-proxy stop >/dev/null 2>&1 || true
+			/etc/init.d/https-dns-proxy disable >/dev/null 2>&1 || true
+		fi
 	fi
 
 	rm -f "$CG_DNS_MANAGED" 2>/dev/null || true

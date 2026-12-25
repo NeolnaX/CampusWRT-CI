@@ -18,13 +18,20 @@ FORCE=0
 command -v wg >/dev/null 2>&1 || exit 0
 ip link show dev "$IFACE" >/dev/null 2>&1 || exit 0
 
+LOCK_FILE="/tmp/wg-stun-sync.lock"
+if command -v lock >/dev/null 2>&1; then
+	lock -n "$LOCK_FILE" || exit 0
+	trap 'lock -u "$LOCK_FILE" 2>/dev/null || true' EXIT
+fi
+
 PUB="$(uci -q get "network.${PEER_SEC}.public_key" || true)"
 [ -n "$PUB" ] || exit 0
 
 if [ "$FORCE" -ne 1 ]; then
 	NOW="$(date +%s)"
 	HS="$(wg show "$IFACE" latest-handshakes 2>/dev/null | awk -v p="$PUB" '$1==p {print $2; exit}')"
-	if [ -n "$HS" ] && [ "$HS" -gt 0 ] 2>/dev/null && [ $((NOW - HS)) -lt "$STALE_SECS" ]; then
+	# Guard against backwards NTP clock steps (NOW < HS would otherwise make NOW - HS negative < STALE_SECS).
+	if [ -n "$HS" ] && [ "$HS" -gt 0 ] 2>/dev/null && [ "$NOW" -ge "$HS" ] && [ $((NOW - HS)) -lt "$STALE_SECS" ]; then
 		exit 0
 	fi
 fi

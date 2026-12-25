@@ -7,8 +7,11 @@
 
 for svc in mentohust minieap dogcom atclient; do
 	if [ -x "/etc/init.d/${svc}" ]; then
-		"/etc/init.d/${svc}" stop >/dev/null 2>&1 || true
 		"/etc/init.d/${svc}" disable >/dev/null 2>&1 || true
+		# Never call stop on an unconfigured idle mentohust (mentohust -k prompts stdin interactively).
+		if pidof "$svc" >/dev/null 2>&1; then
+			"/etc/init.d/${svc}" stop </dev/null >/dev/null 2>&1 || true
+		fi
 	fi
 done
 
@@ -24,6 +27,14 @@ if ! grep -q '/usr/bin/wg-stun-sync' /etc/crontabs/root 2>/dev/null; then
 fi
 if [ "$(uci -q get wg_stun.main.enabled || echo 0)" = "1" ] && [ -x /etc/init.d/cron ]; then
 	/etc/init.d/cron enable >/dev/null 2>&1 || true
+fi
+
+# 4. Disable unused sqm init script if no queue section is enabled (avoids firing 11-sqm / 12-nss-sqm
+#    hotplugs on every multi-dial md_* ifup/ifdown event when CampusQoS eBPF is used instead).
+if [ -x /etc/init.d/sqm ] && [ -f /etc/config/sqm ]; then
+	if ! uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
+		/etc/init.d/sqm disable >/dev/null 2>&1 || true
+	fi
 fi
 
 exit 0

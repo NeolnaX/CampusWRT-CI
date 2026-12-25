@@ -1,0 +1,8 @@
+config main 'main'
+	option enabled '0'
+	option iface 'wg_admin'
+	option peer_section 'wg_peer_home'
+	option domain ''
+	option dns_servers '223.5.5.5 119.29.29.29'
+	option stale_secs '150'
+	option keepalive '25'

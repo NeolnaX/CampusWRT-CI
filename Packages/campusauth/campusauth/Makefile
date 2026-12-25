@@ -29,6 +29,7 @@ endef
 define Package/campusauth/conffiles
 /etc/config/campusauth
 /etc/config/multidial
+/etc/config/wg_stun
 /etc/campusauth/dogcom.conf
 /etc/campusauth/weblogin-custom.sh
 endef
@@ -37,16 +38,18 @@ define Build/Compile
 endef
 
 define Package/campusauth/install
-	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/init.d $(1)/etc/uci-defaults $(1)/etc/campusauth $(1)/etc/mentohust
+	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/init.d $(1)/etc/uci-defaults $(1)/etc/hotplug.d/iface $(1)/etc/campusauth $(1)/etc/mentohust
 	$(INSTALL_DIR) $(1)/lib/campusauth $(1)/usr/bin
 
 	$(INSTALL_CONF) ./files/etc/config/campusauth $(1)/etc/config/campusauth
 	$(INSTALL_CONF) ./files/etc/config/multidial $(1)/etc/config/multidial
+	$(INSTALL_CONF) ./files/etc/config/wg_stun $(1)/etc/config/wg_stun
 	$(INSTALL_CONF) ./files/etc/campusauth/dogcom.conf $(1)/etc/campusauth/dogcom.conf
 	chmod 0600 $(1)/etc/config/campusauth $(1)/etc/config/multidial $(1)/etc/campusauth/dogcom.conf
 	$(INSTALL_BIN) ./files/etc/campusauth/weblogin-custom.sh $(1)/etc/campusauth/weblogin-custom.sh
 	$(INSTALL_BIN) ./files/etc/init.d/campusauth $(1)/etc/init.d/campusauth
 	$(INSTALL_BIN) ./files/etc/uci-defaults/99-campusauth $(1)/etc/uci-defaults/99-campusauth
+	$(INSTALL_BIN) ./files/etc/hotplug.d/iface/90-wg-stun-sync $(1)/etc/hotplug.d/iface/90-wg-stun-sync
 
 	$(INSTALL_DATA) ./files/lib/campusauth/common.sh $(1)/lib/campusauth/common.sh
 	$(INSTALL_BIN) ./files/lib/campusauth/mentohust_runner.sh $(1)/lib/campusauth/mentohust_runner.sh
@@ -68,6 +71,7 @@ define Package/campusauth/install
 	$(INSTALL_BIN) ./files/usr/bin/campus-auto-ifup $(1)/usr/bin/campus-auto-ifup
 	$(INSTALL_BIN) ./files/usr/bin/campus-switch-dhcp $(1)/usr/bin/campus-switch-dhcp
 	$(INSTALL_BIN) ./files/usr/bin/campus-switch-pppoe $(1)/usr/bin/campus-switch-pppoe
+	$(INSTALL_BIN) ./files/usr/bin/wg-stun-sync $(1)/usr/bin/wg-stun-sync
 endef
 
 $(eval $(call BuildPackage,campusauth))

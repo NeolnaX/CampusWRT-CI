@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Refresh dynamic WireGuard STUN endpoint immediately when WAN or WG interface comes up.
+
+[ "$ACTION" = "ifup" ] || exit 0
+[ "$(uci -q get wg_stun.main.enabled || echo 0)" = "1" ] || exit 0
+
+wg_iface="$(uci -q get wg_stun.main.iface || echo wg_admin)"
+case "$INTERFACE" in
+	"$wg_iface"|wan|wan_*|md_*)
+		/usr/bin/wg-stun-sync >/dev/null 2>&1 &
+		;;
+esac

@@ -16,4 +16,14 @@ if [ -f /etc/init.d/esurfingclient ]; then
 	sed -i -E 's/procd_set_param respawn[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+[0-9]+/procd_set_param respawn 300 30 0/g' /etc/init.d/esurfingclient 2>/dev/null || true
 fi
 
+# 3. Register periodic WireGuard STUN TXT endpoint sync cron job (idempotent; no-op when wg_stun.main.enabled=0)
+mkdir -p /etc/crontabs
+touch /etc/crontabs/root
+if ! grep -q '/usr/bin/wg-stun-sync' /etc/crontabs/root 2>/dev/null; then
+	echo '* * * * * /usr/bin/wg-stun-sync' >> /etc/crontabs/root
+fi
+if [ "$(uci -q get wg_stun.main.enabled || echo 0)" = "1" ] && [ -x /etc/init.d/cron ]; then
+	/etc/init.d/cron enable >/dev/null 2>&1 || true
+fi
+
 exit 0

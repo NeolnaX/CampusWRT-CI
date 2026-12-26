@@ -3,6 +3,29 @@
 
 set -euo pipefail
 
+# Newer OpenWrt/ImmortalWrt trees provide core tools/rust (with native CONFIG_USE_RUST_PREBUILT=y)
+# and include/rust-package.mk instead of feeds/packages/lang/rust. Guard against stale cached rustc
+# binaries/symlinks and let tools/rust manage the pinned prebuilt toolchain cleanly.
+if [ -f "$PWD/tools/rust/Makefile" ]; then
+	if [ -e ./staging_dir/host/bin/rustc ] || [ -L ./staging_dir/host/bin/rustc ] || [ -e ./staging_dir/hostpkg/bin/rustc ] || [ -L ./staging_dir/hostpkg/bin/rustc ]; then
+		if ! ./staging_dir/host/bin/rustc -vV >/dev/null 2>&1 || [ ! -f ./staging_dir/host/stamp/.rust_files ]; then
+			echo "Cleaning stale host rustc before tools/rust build..."
+			rm -f ./staging_dir/host/bin/rustc ./staging_dir/host/bin/cargo \
+			      ./staging_dir/host/bin/rustdoc ./staging_dir/host/bin/rust-cc-wrapper \
+			      ./staging_dir/host/bin/rust-cxx-wrapper \
+			      ./staging_dir/hostpkg/bin/rustc ./staging_dir/hostpkg/bin/cargo \
+			      ./staging_dir/hostpkg/bin/rustdoc \
+			      ./staging_dir/host/stamp/.rust* \
+			      ./staging_dir/hostpkg/stamp/.rust* \
+			      ./staging_dir/host/stamp/.tools_compile_*
+			rm -rf ./staging_dir/host/lib/librustc_driver*.so ./staging_dir/host/lib/rustlib \
+			       ./staging_dir/hostpkg/lib/librustc_driver*.so ./staging_dir/hostpkg/lib/rustlib
+		fi
+	fi
+	echo "Upstream tools/rust detected; using native OpenWrt prebuilt Rust toolchain."
+	exit 0
+fi
+
 RUST_FEED="$PWD/feeds/packages/lang/rust"
 RUST_MAKEFILE="$RUST_FEED/Makefile"
 [ -f "$RUST_MAKEFILE" ] || exit 0

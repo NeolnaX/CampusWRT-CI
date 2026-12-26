@@ -149,6 +149,23 @@ jobs:
       - name: Prepare Restored Build Cache
         if: ${{ !inputs.WRT_TEST && steps.cache-restore.outputs.cache-matched-key != '' }}
         run: |
+          # Validate restored host rustc before touching stamps: stale symlinks/binaries from older
+          # runner or feed-rust caches break tools/bindgen with "librustc_driver-*.so: No such file".
+          if [ -e ./wrt/staging_dir/host/bin/rustc ] || [ -L ./wrt/staging_dir/host/bin/rustc ] || [ -e ./wrt/staging_dir/hostpkg/bin/rustc ] || [ -L ./wrt/staging_dir/hostpkg/bin/rustc ]; then
+            if ! ./wrt/staging_dir/host/bin/rustc -vV >/dev/null 2>&1 || { [ -f ./wrt/tools/rust/Makefile ] && [ ! -f ./wrt/staging_dir/host/stamp/.rust_files ]; }; then
+              echo "Purging stale/broken cached host rustc so tools/rust reinstalls cleanly..."
+              rm -f ./wrt/staging_dir/host/bin/rustc ./wrt/staging_dir/host/bin/cargo \
+                    ./wrt/staging_dir/host/bin/rustdoc ./wrt/staging_dir/host/bin/rust-cc-wrapper \
+                    ./wrt/staging_dir/host/bin/rust-cxx-wrapper \
+                    ./wrt/staging_dir/hostpkg/bin/rustc ./wrt/staging_dir/hostpkg/bin/cargo \
+                    ./wrt/staging_dir/hostpkg/bin/rustdoc \
+                    ./wrt/staging_dir/host/stamp/.rust* \
+                    ./wrt/staging_dir/hostpkg/stamp/.rust* \
+                    ./wrt/staging_dir/host/stamp/.tools_compile_*
+              rm -rf ./wrt/staging_dir/host/lib/librustc_driver*.so ./wrt/staging_dir/host/lib/rustlib \
+                     ./wrt/staging_dir/hostpkg/lib/librustc_driver*.so ./wrt/staging_dir/hostpkg/lib/rustlib
+            fi
+          fi
           find "./wrt/staging_dir" -type d -name "stamp" -not -path "*target*" | while read -r DIR; do
             find "$DIR" -type f -exec touch {} +
           done

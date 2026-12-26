@@ -206,7 +206,7 @@ function load_multidial_config() {
 			const en_raw = u.get('multidial', sid, 'enabled');
 			// Backward-compatible default: rows saved before per-row toggle existed default to enabled
 			const row_en = (en_raw == null || en_raw == '') ? true : (en_raw != '0');
-			const remark = trim(u.get('multidial', sid, 'remark') || '');
+			const remark = trim(u.get('multidial', sid, 'remark') || u.get('multidial', sid, 'note') || '');
 			push(tabs[m], { idx: i, enabled: row_en, username: usr, password: pwd, remark });
 		}
 	}
@@ -506,9 +506,11 @@ function apply_multidial() {
 	const active_ifaces = [];
 	if (active_run) {
 		// Deprioritize unauthenticated parent WAN default route (metric 200) below authenticated
-		// md_* interfaces (metric 100+) so router-local NTP & probes exit an authenticated line.
+		// md_* interfaces (metric 100+) so router-local NTP & probes exit an authenticated line,
+		// and stop parent WAN from injecting duplicate DNS servers into resolv.conf.auto.
 		if (u_net.get('network', cfg.parent_iface)) {
 			u_net.set('network', cfg.parent_iface, 'metric', '200');
+			u_net.set('network', cfg.parent_iface, 'peerdns', '0');
 		}
 		for (let l in lines) {
 			const dev_sid = `dev_${l.iface}`;
@@ -532,6 +534,7 @@ function apply_multidial() {
 		}
 	} else if (u_net.get('network', cfg.parent_iface, 'metric') == '200') {
 		u_net.set('network', cfg.parent_iface, 'metric', '10');
+		u_net.set('network', cfg.parent_iface, 'peerdns', '1');
 	}
 	u_net.commit('network');
 

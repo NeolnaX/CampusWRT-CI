@@ -1,9 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# First-boot CampusAuth daemon hygiene:
+# First-boot CampusAuth daemon & system hygiene:
 # 1. Disable standalone dialer init scripts (CampusAuth launches them on demand);
 #    prevents unconfigured mentohust 6x procd crash loop on boot.
 # 2. Harden esurfingclient respawn to infinite retry (300 30 0) against overnight outages.
+# 3. Ensure CST-8 / Asia/Shanghai timezone (if still UTC/GMT0) and silence noisy per-minute cron logs.
+# 4. Disable unused bloat daemons & WAN->LAN IPSec/UPnP exposure on campus routers.
 
 for svc in mentohust minieap dogcom atclient; do
 	if [ -x "/etc/init.d/${svc}" ]; then
@@ -19,7 +21,27 @@ if [ -f /etc/init.d/esurfingclient ]; then
 	sed -i -E 's/procd_set_param respawn[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+[0-9]+/procd_set_param respawn 300 30 0/g' /etc/init.d/esurfingclient 2>/dev/null || true
 fi
 
-# 3. Register periodic WireGuard STUN TXT endpoint sync cron job (idempotent; no-op when wg_stun.main.enabled=0)
+# 3. Timezone & cron log hygiene (idempotent; preserves custom non-UTC timezones)
+if [ -f /etc/config/system ]; then
+	sys_changed=0
+	cur_tz="$(uci -q get system.@system[0].timezone || true)"
+	cur_zn="$(uci -q get system.@system[0].zonename || true)"
+	if [ -z "$cur_tz" ] || [ "$cur_tz" = "UTC" ] || [ "$cur_tz" = "GMT0" ]; then
+		uci -q set system.@system[0].timezone='CST-8'
+		sys_changed=1
+	fi
+	if [ -z "$cur_zn" ] || [ "$cur_zn" = "UTC" ]; then
+		uci -q set system.@system[0].zonename='Asia/Shanghai'
+		sys_changed=1
+	fi
+	if [ -z "$(uci -q get system.@system[0].cronloglevel || true)" ]; then
+		uci -q set system.@system[0].cronloglevel='9'
+		sys_changed=1
+	fi
+	[ "$sys_changed" -eq 1 ] && uci -q commit system
+fi
+
+# 4. Register periodic WireGuard STUN TXT endpoint sync cron job (idempotent; no-op when wg_stun.main.enabled=0)
 mkdir -p /etc/crontabs
 touch /etc/crontabs/root
 if ! grep -q '/usr/bin/wg-stun-sync' /etc/crontabs/root 2>/dev/null; then
@@ -29,12 +51,44 @@ if [ "$(uci -q get wg_stun.main.enabled || echo 0)" = "1" ] && [ -x /etc/init.d/
 	/etc/init.d/cron enable >/dev/null 2>&1 || true
 fi
 
-# 4. Disable unused sqm init script if no queue section is enabled (avoids firing 11-sqm / 12-nss-sqm
+# 5. Disable unused sqm init script if no queue section is enabled (avoids firing 11-sqm / 12-nss-sqm
 #    hotplugs on every multi-dial md_* ifup/ifdown event when CampusQoS eBPF is used instead).
 if [ -x /etc/init.d/sqm ] && [ -f /etc/config/sqm ]; then
 	if ! uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
 		/etc/init.d/sqm disable >/dev/null 2>&1 || true
 	fi
+fi
+
+# 6. Disable unused VPN/PPPoE-server/travelmate/UPnP services & unused WAN->LAN IPSec rules
+for svc in xl2tpd pppoe-relay pppoe-server travelmate radius; do
+	if [ -x "/etc/init.d/${svc}" ]; then
+		"/etc/init.d/${svc}" disable >/dev/null 2>&1 || true
+		if pidof "$svc" >/dev/null 2>&1; then
+			"/etc/init.d/${svc}" stop </dev/null >/dev/null 2>&1 || true
+		fi
+	fi
+done
+
+if [ -x /etc/init.d/miniupnpd ] && [ "$(uci -q get upnpd.config.enabled || echo 0)" != "1" ]; then
+	/etc/init.d/miniupnpd disable >/dev/null 2>&1 || true
+	if pidof miniupnpd >/dev/null 2>&1; then
+		/etc/init.d/miniupnpd stop </dev/null >/dev/null 2>&1 || true
+	fi
+	if uci -q get firewall.miniupnpd >/dev/null 2>&1; then
+		uci -q set firewall.miniupnpd.enabled='0'
+		uci -q commit firewall
+	fi
+fi
+
+if [ -f /etc/config/firewall ]; then
+	fw_changed=0
+	for sec in $(uci -q show firewall 2>/dev/null | sed -n -E "s/^firewall\.([^.]+)\.name='(Allow-IPSec-ESP|Allow-ISAKMP)'$/\1/p"); do
+		if [ "$(uci -q get "firewall.${sec}.enabled" || echo 1)" != "0" ]; then
+			uci -q set "firewall.${sec}.enabled=0"
+			fw_changed=1
+		fi
+	done
+	[ "$fw_changed" -eq 1 ] && uci -q commit firewall
 fi
 
 exit 0
